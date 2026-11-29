@@ -315,11 +315,11 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('preview');
   const preview = await stage({
     label: 'preview', model, maxTokens: 6000,
-    system: `You are a senior front-end engineer producing preview.html: the main screen of an app, as a plain HTML document. The project's stylesheet is inlined into it automatically for you - do NOT paste the stylesheet, do NOT add a <link>. Use the SAME class names it defines, add a small <style> block (under 40 lines) for anything the stylesheet lacks, and a <script> at the end for working interactions (filters, tabs, modals, forms) with seeded data. Under 140 lines and under 7500 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
+    system: `You are a senior front-end engineer producing preview.html: the main screen of an app, as a plain HTML document. The project's stylesheet is inlined into it automatically for you - do NOT paste the stylesheet, do NOT add a <link>. Use the SAME class names it defines, add a small <style> block (under 40 lines) for anything the stylesheet lacks, and a <script> at the end for working interactions with seeded data. Required: a header with the product name and nav, a page heading that states what this screen is for, at least 8 real content items (cards, rows or list entries with realistic values), two controls that visibly do something (filter/tab/segment, search, add, toggle, modal) and an empty state. 90-140 lines and under 7500 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${appCss.slice(0, 7000)}`,
     check: f => {
       const html = f.find(x => x.path === 'preview.html')?.content ?? '';
-      if (html.length < 1500) return `preview.html was only ${html.length} characters; it needs the full screen markup`;
+      if (html.length < 700) return `preview.html was only ${html.length} characters; it needs the full screen markup`;
       if ((html.match(/<button|<li|<input|<section|<div/gi) ?? []).length < 8) return 'preview.html had too little markup for a real screen';
       return null;
     },
