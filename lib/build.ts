@@ -9,7 +9,7 @@ import { cleanFiles, type AppFile, type Kind } from '@/lib/appfiles';
  */
 
 type Site = { name: string; tagline: string; description: string; fonts: string };
-export type BuildResult = { files: AppFile[]; site: Site; steps: string[] };
+export type BuildResult = { files: AppFile[]; site: Site; steps: string[]; notes?: string[] };
 
 /** The design standard every stage is held to. Concrete on purpose: vague briefs produce generic output. */
 const STANDARD = `DESIGN STANDARD (non-negotiable, this is what separates a premium site from a template):
@@ -419,6 +419,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   // The preview is what the user actually looks at, so it is generated before the source files: a truncation in
   // app/page.tsx can then fall back to a real shell without losing the deliverable.
   steps.push('preview');
+  const notes: string[] = [];
   const preview = await stage({
     label: 'preview', model, maxTokens: 6000, rawPath: 'preview.html',
     system: `You are a senior front-end engineer producing preview.html: the main screen of an app, as a plain HTML document. The project's stylesheet is inlined into it automatically for you - do NOT paste the stylesheet, do NOT add a <link>. Use the SAME class names it defines, add a small <style> block (under 40 lines) for anything the stylesheet lacks, and a <script> at the end for working interactions with seeded data. Required: a header with the product name and nav, a page heading that states what this screen is for, at least 8 real content items (cards, rows or list entries with realistic values), two controls that visibly do something (filter/tab/segment, search, add, toggle, modal) and an empty state. 90-140 lines and under 7500 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
@@ -440,7 +441,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
       system: `Return ONLY the inner HTML of an app screen - no <html>, <head>, <style>, <link> or stylesheet. A semantic fragment: header with nav, h1, toolbar with two working controls, a list or grid of at least 8 items with realistic values, and a small <script> (max 30 lines) at the end that filters, toggles, adds or opens a modal. Use the stylesheet's class names: card, btn, btn primary, badge, grid, row, muted, small, kicker. 60-110 lines, under 6000 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
       user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${appCss.slice(0, 5000)}`,
       check: f => ((f.find(x => x.path === 'preview.html')?.content.length ?? 0) < 600 ? 'the markup was too short' : null),
-    }).catch(() => null);
+    }).catch((e: Error) => { notes.push('preview2: ' + e.message.slice(0, 180)); return null; });
     const ok = compact?.files.find(f => f.path === 'preview.html')?.content ?? '';
     if (ok.trim()) all = merge(all, [{ path: 'preview.html', content: `<body>${ok}</body>` }]);
   }
@@ -450,12 +451,13 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     label: 'screens', model, maxTokens: 6000,
     system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (search, filters, tabs, forms), realistic seeded data, loading and empty states. ONE file, 80-110 lines, under 8000 characters, complete.`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${appCss.slice(0, 8000)}`,
+    rawPath: 'app/page.tsx',
     check: f => {
       const page = f.find(x => x.path === 'app/page.tsx')?.content ?? '';
       if (page.length < 800 || !/export default/.test(page)) return 'app/page.tsx was a stub; it needs the real screen component';
       return null;
     },
-  }).catch(() => null);
+  }).catch((e: Error) => { notes.push('screens: ' + e.message.slice(0, 180)); return null; });
   const pageFile = page?.files.find(f => f.path === 'app/page.tsx' && f.content.trim().length > 600) ?? { path: 'app/page.tsx', content: FALLBACK_PAGE };
   all = merge(all, [pageFile]);
 
@@ -482,7 +484,8 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   }).catch(() => null);
   if (api) all = merge(all, api.files.filter(f => /^(lib|app\/api)\//.test(f.path)));
 
-  return { files: finalise(all), site, steps };
+  if (!all.some(f => f.path === 'app/page.tsx')) notes.push('screens: fell back to the built-in page');
+  return { files: finalise(all), site, steps, notes };
 }
 
 /* ---------------------------------------------------------------- mobile --------------------------------------------------------------- */

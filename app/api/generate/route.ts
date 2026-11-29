@@ -89,7 +89,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ files: revised, model: built.model, kind, tier, steps: ['revise'] });
     }
     const r = await build({ kind, prompt, model: tm, tier });
-    return NextResponse.json({ files: r.files, model: tm, kind, tier, steps: r.steps });
+    return NextResponse.json({ files: r.files, model: tm, kind, tier, steps: r.steps, notes: r.notes });
   } catch (e) { await refund(actor, 'generate'); const err = e instanceof AiError ? e : new AiError(e instanceof Error ? e.message : String(e)); return fail(err.status, err.message, err.status === 503 ? ['AI_API_KEY'] : undefined); }
   try {
     const { content, model } = await chat({ system: SYSTEM, temperature: 0.3, maxTokens: cfg.maxTokens, model: tm,
