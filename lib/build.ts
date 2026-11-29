@@ -200,6 +200,19 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   }).catch(() => ({ files: [] as AppFile[], site: undefined }));
   const site = siteFrom(css.site, prompt);
   let files = css.files.length ? css.files : [{ path: 'styles.css', content: FALLBACK_CSS }];
+  // The first pass sometimes returns a fragment (3-4KB). Rather than ship that or the generic fallback, ask for the
+  // remaining components in a second, narrower pass and append it.
+  const firstCss = files.find(f => f.path === 'styles.css')?.content ?? '';
+  if (firstCss.length < 9000) {
+    const extra = await stage({
+      label: 'design2', model, maxTokens: 7000,
+      system: `You are a senior product designer completing a marketing stylesheet. Return ONLY additional CSS rules for the components below - no reset, no <html> or <body> rules, no @import, 120-180 lines, complete. Use the same token and class names as the existing file where they exist.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
+      user: `Brand/site brief: ${prompt}\n\nEXISTING stylesheet (extend it, do not repeat it):\n${firstCss.slice(0, 6000)}\n\nWrite the CSS this site still needs: sticky nav, hero, section headers, feature cards, buttons, pricing table, testimonial, FAQ, footer, forms, utilities and three breakpoints.`,
+      check: f => ((f.find(x => x.path === 'styles.css')?.content?.length ?? 0) < 4000 ? 'the stylesheet additions were too short' : null),
+    }).catch(() => null);
+    const add = extra?.files.find(f => f.path === 'styles.css')?.content ?? '';
+    if (add.trim()) files = [{ path: 'styles.css', content: firstCss + '\n\n/* ---- components ---- */\n' + add }];
+  }
 
   // Stage 2: index.html consumes those classes; it must not invent new ones.
   steps.push('hero');
@@ -280,6 +293,12 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     model, maxTokens: 9000, label: 'design',
     system: `You are a senior product designer writing app/globals.css for a Next.js 15 App Router product.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/globals.css']))}\nThis is an APPLICATION, not a marketing site: include app shell, sidebar or topbar, cards, tables, badges, buttons, inputs, empty states, toasts, modal. Dark surfaces allowed; keep tokens identical in name. 180-260 lines and COMPLETE.`,
     user: `App brief: ${prompt}`,
+    check: (f, site) => {
+      const css = f.find(x => x.path === 'app/globals.css')?.content ?? '';
+      if (css.length < 5000) return `the stylesheet was only ${css.length} characters; the app needs its full design system (tokens, shell, cards, tables, forms, states, breakpoints)`;
+      if (!/--/.test(css)) return 'the stylesheet had no design tokens';
+      return null;
+    },
   }).catch(() => ({ files: [] as AppFile[], site: undefined }));
   const site = siteFrom(css.site, prompt);
   const files: AppFile[] = [
