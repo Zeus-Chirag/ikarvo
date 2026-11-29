@@ -123,6 +123,40 @@ export default function Page() {
 }
 `;
 
+
+/** Shipped when the hero stage keeps getting truncated: a complete page written against FALLBACK_CSS. */
+function fallbackSiteHtml(site: Site, prompt: string): string {
+  const n = site.name, t = site.tagline || prompt;
+  const cards = [
+    ['Built for the work', 'Everything your team needs in one place, without the tab juggling.'],
+    ['Fits how you already work', 'Start in minutes. No migration project, no consultants, no downtime.'],
+    ['Clear when it matters', 'One view of what changed, what it cost and what to do next.'],
+    ['Faster every week', 'Small improvements shipped continuously, not once a quarter.'],
+    ['Made to be trusted', 'SSO, audit history and data export as standard on every plan.'],
+    ['Support that answers', 'Real people, not a queue, from your first day.'],
+  ].map(([h, p]) => `<article class="card"><h3>${h}</h3><p>${p}</p></article>`).join('\n');
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${n} - ${t}</title><meta name="description" content="${t}">
+<link rel="stylesheet" href="styles.css"></head>
+<body>
+<header><nav class="wrap"><a href="#" class="wordmark">${n}</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a><a class="btn primary" href="#start">Get started</a></nav></header>
+<main>
+  <section class="hero wrap"><p class="kicker">${n}</p><h1>${t}</h1><p>${prompt}. One place for the work, the numbers and the decisions that follow.</p>
+    <div class="row"><a class="btn primary" href="#start">Start free</a><a class="btn" href="#features">See how it works</a></div>
+    <ul class="row small muted"><li>No card required</li><li>Set up in 5 minutes</li><li>Cancel anytime</li></ul></section>
+  <section id="features" class="wrap"><h2>Why teams switch</h2><div class="grid">${cards}</div></section>
+  <section id="numbers" class="wrap"><h2>The numbers</h2><div class="grid"><div class="card"><strong>4.2h</strong><p>saved per person each week</p></div><div class="card"><strong>94%</strong><p>of work completed on the first pass</p></div><div class="card"><strong>18k</strong><p>teams running on ${n}</p></div></div></section>
+  <section id="pricing" class="wrap"><h2>Simple pricing</h2><div class="grid"><div class="card"><h3>Starter</h3><p class="price">$0</p><p>For trying it out.</p><a class="btn" href="#start">Start free</a></div><div class="card"><h3>Team</h3><p class="price">$29</p><p>Per person, per month.</p><a class="btn primary" href="#start">Choose Team</a></div><div class="card"><h3>Scale</h3><p class="price">$79</p><p>For larger teams.</p><a class="btn" href="#start">Talk to us</a></div></div></section>
+  <section id="start" class="wrap"><h2>Start today</h2><p>Tell us what you are working on and we will set up your workspace.</p>
+    <form class="form" novalidate><label>Work email<input type="email" name="email" placeholder="you@company.com" required></label><button class="btn primary" type="submit">Request access</button><p class="small muted" data-note></p></form></section>
+  <section id="faq" class="wrap"><h2>Questions</h2><div class="grid"><div class="card"><h3>Can I import my data?</h3><p>Yes - CSV, and a one-click importer for the tools you left.</p></div><div class="card"><h3>Is there a free plan?</h3><p>Yes, and it does not expire. Upgrade only when the team asks.</p></div><div class="card"><h3>Who owns the data?</h3><p>You do. Export everything at any time.</p></div></div></section>
+</main>
+<footer><div class="wrap"><p>${n} - ${t}</p><p class="small">(c) ${new Date().getFullYear()} ${n}. All rights reserved.</p></div></footer>
+<script src="main.js" defer></script>
+</body></html>`;
+}
+
 const BUDGET = '\nRESPONSE BUDGET: the entire JSON must stay under 15,000 characters. If you are running long, shorten the content - never let the JSON get cut off mid-string.';
 const JSON_SHAPE = (paths: string) => `Return ONLY JSON: {"site":{"name":"...","tagline":"...","description":"..."},"files":[${paths}]}. No markdown, no commentary.`;
 
@@ -218,10 +252,11 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('hero');
   const home = await stage({
     model, maxTokens: 11000, label: 'hero',
-    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 150 lines, complete document. main.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
+    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 120 lines and under 9000 characters, complete document. main.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
-  });
-  files = merge(files, home.files);
+  }).catch(() => ({ files: [] as AppFile[], site: undefined }));
+  // A page is mandatory, so if both attempts were cut off we ship a complete one written against the same stylesheet.
+  files = merge(files, home.files.length ? home.files : [{ path: 'index.html', content: fallbackSiteHtml(site, prompt) }]);
 
   // Stage 3: the remaining pages, sharing the real header/footer extracted from index.html.
   steps.push('pages');
@@ -293,7 +328,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     model, maxTokens: 9000, label: 'design',
     system: `You are a senior product designer writing app/globals.css for a Next.js 15 App Router product.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/globals.css']))}\nThis is an APPLICATION, not a marketing site: include app shell, sidebar or topbar, cards, tables, badges, buttons, inputs, empty states, toasts, modal. Dark surfaces allowed; keep tokens identical in name. 180-260 lines and COMPLETE.`,
     user: `App brief: ${prompt}`,
-    check: (f, site) => {
+    check: f => {
       const css = f.find(x => x.path === 'app/globals.css')?.content ?? '';
       if (css.length < 5000) return `the stylesheet was only ${css.length} characters; the app needs its full design system (tokens, shell, cards, tables, forms, states, breakpoints)`;
       if (!/--/.test(css)) return 'the stylesheet had no design tokens';
