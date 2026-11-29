@@ -16,7 +16,14 @@ export default function Tour({ onEnd }: { onEnd: () => void }) {
   const [i, setI] = useState(0); const [box, setBox] = useState<DOMRect | null>(null); const s = STEPS[i];
   useLayoutEffect(() => { const el = s.sel ? document.querySelector(s.sel) : null; if (el) { el.scrollIntoView({ block: 'nearest' }); setBox(el.getBoundingClientRect()); } else setBox(null); }, [s.sel]);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onEnd(); if (e.key === 'ArrowRight') setI(x => Math.min(STEPS.length - 1, x + 1)); if (e.key === 'ArrowLeft') setI(x => Math.max(0, x - 1)); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onEnd]);
-  const pos = box ? { top: Math.min(window.innerHeight - 220, box.bottom + 12), left: Math.min(window.innerWidth - 360, Math.max(12, box.left)) } : { top: window.innerHeight / 2 - 100, left: window.innerWidth / 2 - 170 };
+  // Keep the card fully inside the viewport: prefer just below the spotlight, flip above when there is no room
+  // below, and clamp both axes so no step can ever land off-screen (the bug that made Next unclickable).
+  const CARD_W = 340, CARD_H = 250, PAD = 12;
+  const top = box
+    ? Math.max(PAD, box.bottom + PAD + CARD_H <= window.innerHeight ? box.bottom + PAD : Math.min(box.top - CARD_H - PAD, window.innerHeight - CARD_H - PAD))
+    : Math.round((window.innerHeight - CARD_H) / 2);
+  const left = Math.max(PAD, Math.min(window.innerWidth - CARD_W - PAD, (box ? box.left : window.innerWidth / 2 - CARD_W / 2)));
+  const pos = { top, left };
   const card = <div className="tour" role="dialog" aria-label="Product tour">
     {box && <div className="tour-hole" style={{ top: box.top - 6, left: box.left - 6, width: box.width + 12, height: box.height + 12 }} />}
     <div className="tour-card" style={pos}><span className="small muted">{i + 1} / {STEPS.length}</span><h3>{s.title}</h3><p className="small">{s.body}</p>
