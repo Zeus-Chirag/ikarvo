@@ -48,7 +48,7 @@ function Shell({ status, email, mode, shared, active }: { status: Status; email:
         <Link href="/" className="wordmark">Ikar<em>vo</em></Link>
         <button className="side-k" onClick={() => setK(true)} aria-label="Open command menu (Ctrl+K)"><Icon name="search" /><span>Search or jump…</span><kbd>⌘K</kbd></button>
         <nav aria-label="Workspace">{NAV.map(n => <button key={n.id} className={view === n.id ? 'on' : ''} aria-current={view === n.id ? 'page' : undefined} onClick={() => go(n.id)}><Icon name={n.icon} />{n.label}</button>)}</nav>
-        <div className="side-mobile-tools"><ThemeToggle /></div>
+        <div className="side-mobile-tools"><ThemeToggle />{mode === 'cloud' && <button className="btn ghost sm icon" title="Sign out" aria-label="Sign out" onClick={async () => { await createClient().auth.signOut(); location.href = '/'; }}><Icon name="logout" /></button>}</div>
         <div className="side-foot">
           <div className="side-tools"><ThemeToggle /><span className="small muted">Theme</span></div>
           <CreditsPill onOpen={() => go('settings', 'credits')} onTour={() => { localStorage.setItem('ikarvo:tourNow', '1'); window.dispatchEvent(new Event('ikarvo:tour')); go('home'); }} />

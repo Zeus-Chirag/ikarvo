@@ -10,11 +10,13 @@ type Step = 'url' | 'run' | 'socials' | 'connect';
 const now = () => new Date().toISOString();
 
 /** First run: website → real audit, crawl, design signals, speed → AI brief, competitors, documents → socials → analytics. */
-export default function Onboarding({ settings, saveSettings, onDone, addMode }: { settings: Settings; saveSettings: (s: Settings) => Promise<unknown>; onDone: () => void; addMode?: boolean }) {
+export default function Onboarding({ settings, saveSettings, onDone, addMode, onCancel }: { settings: Settings; saveSettings: (s: Settings) => Promise<unknown>; onDone: () => void; addMode?: boolean; onCancel?: () => void }) {
   const { store, status } = useWs();
   const [step, setStep] = useState<Step>('url'); const [url, setUrl] = useState(''); const [log, setLog] = useState<LogLine[]>([]); const [error, setError] = useState<unknown>(null);
   const [x, setX] = useState(settings.company.x); const [li, setLi] = useState(settings.company.linkedin); const box = useRef<HTMLDivElement>(null);
   useEffect(() => { box.current?.scrollTo({ top: 1e6 }); }, [log]);
+  // Escape leaves the add-website flow (only offered when there is already a brand to go back to).
+  useEffect(() => { if (!onCancel) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && step === 'url') onCancel(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onCancel, step]);
   const say = (text: string, tone: LogLine['tone'] = 'run') => setLog(l => [...l, { at: now(), text, tone }]);
   const why = (e: unknown) => e instanceof ApiError ? `${e.message}${e.setup ? ` (needs ${e.setup.join(', ')})` : ''}` : e instanceof Error ? e.message : String(e);
 
@@ -57,7 +59,7 @@ export default function Onboarding({ settings, saveSettings, onDone, addMode }: 
     <div className="onboard-card">
       <span className="kicker">{addMode ? 'Add a website' : 'Welcome to Ikarvo'}</span>
       {step === 'url' && <><h1 className="display">Start with your website.</h1><p className="muted">We read it the way a new marketing hire would: pages, speed, design, positioning, competitors. Then every agent works from what we learn. Nothing is published without your approval.</p>
-        <form className="url-row" onSubmit={e => { e.preventDefault(); if (url.trim()) run(); }}><input className="input" autoFocus placeholder="yourproduct.com" value={url} onChange={e => setUrl(e.target.value)} /><button className="btn primary" disabled={!url.trim()}>Analyze</button></form>
+        <form className="url-row" onSubmit={e => { e.preventDefault(); if (url.trim()) run(); }}><input className="input" autoFocus placeholder="yourproduct.com" value={url} onChange={e => setUrl(e.target.value)} /><button className="btn primary" disabled={!url.trim()}>Analyze</button>{onCancel && <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>}</form>
         <ErrorNote error={error} onClose={() => setError(null)} />
         {!status.ai.ok && <p className="small muted">The audit, crawl, design and speed checks run now. AI-written documents are coming soon.</p>}</>}
       {step !== 'url' && <div className="agentlog" ref={box} data-tour="log">{log.map((l, i) => <div key={i} className={`ll ${l.tone}`}><span>{new Date(l.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>{l.text}</div>)}{step === 'run' && <div className="ll run"><span className="spin" />working…</div>}</div>}

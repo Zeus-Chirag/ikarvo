@@ -54,7 +54,7 @@ export default function Home() {
   useEffect(() => { loadFeed(); }, [loadFeed, brandId]);
 
   if (loading) return <div className="page"><span className="spin" /></div>;
-  if (adding || !brand) return <Onboarding settings={settings} saveSettings={saveSettings} addMode={!!brand} onDone={() => { setAdding(false); window.dispatchEvent(new Event('ikarvo:brand')); }} />;
+  if (adding || !brand) return <Onboarding settings={settings} saveSettings={saveSettings} addMode={!!brand} onDone={() => { setAdding(false); window.dispatchEvent(new Event('ikarvo:brand')); }} onCancel={brand ? () => setAdding(false) : undefined} />;
 
   const switchTo = (id: string) => { localStorage.setItem('ikarvo:activeBrand', id); window.dispatchEvent(new Event('ikarvo:brand')); };
   const why = (e: unknown) => e instanceof ApiError ? e : e;

@@ -162,7 +162,7 @@ export default function BuildStudio() {
     </div>
     {!!recent.length && <section className="b-recent"><div className="row between"><h2 className="h2">Recent projects</h2><span className="small muted">{recent.length} total</span></div>
       <div className="b-recent-grid">{recent.slice(0, 6).map(r => <button key={r.id} className="b-card" onClick={() => openProject(r.id)}>
-        <div className="b-thumb" aria-hidden><iframe tabIndex={-1} title="" sandbox="" srcDoc={stripScripts(r.data.html)} loading="lazy" /></div>
+        <div className="b-thumb" aria-hidden><iframe tabIndex={-1} title="" sandbox="allow-scripts" srcDoc={stripScripts(r.data.html)} loading="lazy" /></div>
         <b>{r.title}</b><span className="small muted">{(r.data.versions?.length ?? 1)} version{(r.data.versions?.length ?? 1) === 1 ? '' : 's'} · {r.data.files ? `${TYPES[kindOf(r.data)].label} · ${r.data.files.length} files` : 'HTML page'} · {ago(r.updated_at)}</span>
         {r.data.deployUrl && <span className="chip good">Live</span>}</button>)}</div></section>}
   </div>;

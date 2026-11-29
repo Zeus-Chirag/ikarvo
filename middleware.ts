@@ -19,7 +19,7 @@ function csp() {
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${devEval}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://images.unsplash.com",
+    "img-src 'self' data: blob: https://images.unsplash.com https://icons.duckduckgo.com https://www.google.com",
     "font-src 'self'",
     `connect-src ${conn.join(' ')}`,
     "frame-src 'self'",

@@ -19,7 +19,7 @@ function Status({ r }: { r: Row }) {
 function Section({ title, sub, rows }: { title: string; sub?: string; rows: Row[] }) {
   return <section className="int-sec"><div className="int-head"><h2 className="h2">{title}</h2>{sub && <p className="small muted">{sub}</p>}<span className="small muted">{rows.filter(r => !r.missing.length).length}/{rows.length} ready</span></div>
     <div className="int-rows">{rows.map(r => <div key={r.name} className="int-row"><div><b>{r.name}</b><p className="small muted">{r.what}</p>
-      {!!r.missing.length && <div className="envs"><span className="chip">Coming soon</span></div>}{r.warn && !r.missing.length && <p className="small warn-text">⚠ {r.warn}</p>}</div>
+      {!!r.missing.length && <div className="envs"><span className="chip">Add keys to enable</span></div>}{r.warn && !r.missing.length && <p className="small warn-text">⚠ {r.warn}</p>}</div>
       <Status r={r} /><div className="int-act">{r.action}</div></div>)}</div></section>;
 }
 
@@ -30,14 +30,14 @@ export default function Integrations() {
     if (q.get('connected')) toast(`${q.get('connected')} connected`); if (q.get('error')) toast(`Connection failed (${q.get('error')})`, 'err'); }, [toast]);
   const disconnect = async (p: string) => { setBusy(p); try { const r = await api<{ revoked?: boolean }>(`/api/${p}/disconnect`, {}); toast(`${p} disconnected${r.revoked ? ' and access revoked' : ''}`); load(); } catch (e) { setError(e); } finally { setBusy(''); } };
   const test = async (c: string) => { setBusy(c); try { await api('/api/notify/test', { channel: c }); toast(`Test message sent to ${c}`); } catch (e) { setError(e); } finally { setBusy(''); } };
-  if (!s) return <div className="page"><header className="page-head"><div><span className="kicker">Connections</span><h1>Integrations</h1></div></header>{error ? <ErrorNote error={error} /> : <div className="int-skel" aria-busy="true" aria-label="Checking every integration">{[0, 1, 2, 3, 4].map(i => <span key={i} className="sk" style={{ height: 64, borderRadius: 12 }} />)}<p className="small muted"><span className="spin" /> Checking every integration…</p></div>}</div>;
+  if (!s) return <div className="page"><header className="page-head"><div><span className="kicker">Connections</span><h1>Integrations</h1></div></header>{error ? <div><ErrorNote error={error} /><button className="btn sm" onClick={() => { setError(null); setS(null); load(); }}>Retry</button></div> : <div className="int-skel" aria-busy="true" aria-label="Checking every integration">{[0, 1, 2, 3, 4].map(i => <span key={i} className="sk" style={{ height: 64, borderRadius: 12 }} />)}<p className="small muted"><span className="spin" /> Checking every integration…</p></div>}</div>;
   const f = s.features; const c = s.connections; const m = (x?: { missing: string[] }) => x?.missing ?? [];
   const btn = (href: string, label: string) => <a className="btn sm" href={href}>{label}</a>;
   const off = (p: string) => <button className="btn ghost sm" disabled={busy === p} onClick={() => disconnect(p)}>Disconnect</button>;
   const all = [...Object.values(f).filter(x => typeof x === 'object')];
   const ready = all.filter(x => x.ok).length;
   return <div className="page integ-page">
-    <header className="page-head"><div><span className="kicker">Connections</span><h1>Integrations</h1><p>Connect the tools you already use. Anything marked “Coming soon” is not available on your plan yet.</p></div>
+    <header className="page-head"><div><span className="kicker">Connections</span><h1>Integrations</h1><p>Connect the tools you already use. Rows marked “Add keys to enable” need credentials in the deployment; “Included” services work now.</p></div>
       <div className="row"><span className="chip">{ready}/{all.length} core services ready</span><button className="btn sm" onClick={() => { setS(null); load(); }}><Icon name="refresh" />Re-check</button></div></header>
     <ErrorNote error={error} onClose={() => setError(null)} />
     <Section title="Build & deploy" rows={[
