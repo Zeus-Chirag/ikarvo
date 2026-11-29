@@ -78,18 +78,18 @@ function siteFrom(raw: unknown, fallback: string): Site {
 
 /** One JSON stage, retried once. A truncated answer is retried SHORTER, not identically - the provider cut it off. */
 async function stage(opts: { label: string; system: string; user: string; maxTokens: number; model?: string }): Promise<{ site?: Partial<Site>; files: AppFile[] }> {
-  let last: unknown; let prevFinish = '';
+  let last: unknown; let prevFinish = ''; let prevLen = 0;
   for (let attempt = 0; attempt < 2; attempt++) {
     const note = attempt
       ? `\n\nIMPORTANT: your previous answer was ${prevFinish === 'length' ? 'cut off by the length limit' : 'malformed'}. Return a SMALLER, complete result now: fewer files, shorter content, and make sure the JSON closes properly.`
       : '';
     const { content, finish } = await chat({ system: opts.system + note, user: opts.user, maxTokens: opts.maxTokens, temperature: attempt ? 0.15 : 0.4, json: true, model: opts.model });
-    prevFinish = finish;
+    prevFinish = finish; prevLen = content.length;
     try { const parsed = parseJson<{ site?: Partial<Site>; files: AppFile[] }>(content); return { site: parsed.site, files: filesFrom(parsed.files) }; }
     catch (e) { last = e; }
   }
   const msg = last instanceof Error ? last.message : String(last);
-  throw new AiError(`The ${opts.label} step came back incomplete (${msg}). Try again.`);
+  throw new AiError(`The ${opts.label} step came back incomplete (${msg}; ${prevLen} chars, finish=${prevFinish || 'unknown'}). Try again.`);
 }
 
 /* ---------------------------------------------------------------- site ---------------------------------------------------------------- */
