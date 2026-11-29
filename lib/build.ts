@@ -109,7 +109,7 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('hero');
   const home = await stage({
     model, maxTokens: 11000, label: 'hero',
-    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names; add no new CSS except a tiny <style> block for one-off spacing.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 220 lines, complete document. main.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
+    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 220 lines, complete document. main.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
   });
   files = merge(files, home.files);
@@ -192,20 +192,28 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   ];
 
   steps.push('screens');
-  const ui = await stage({
-    model, maxTokens: 12000, label: 'screens',
-    system: `You are a senior front-end engineer building a Next.js 15 App Router UI against an EXISTING globals.css. Import it nowhere (layout does). Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx', 'components/Dashboard.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (filters, tabs, modals, forms, optimistic updates), realistic seeded data, loading and empty states. 1-4 files total, main screen in app/page.tsx under 220 lines, every file complete.`,
-    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${css.files[0].content.slice(0, 13000)}`,
+  const page = await stage({
+    label: 'screens', model, maxTokens: 8000,
+    system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (filters, tabs, modals, forms, optimistic updates), realistic seeded data, loading and empty states. ONE file, under 180 lines, complete.`,
+    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${css.files[0].content.slice(0, 9000)}`,
   });
-  const uiFiles = ui.files.filter(f => /\.(tsx|ts|css)$/.test(f.path) && f.path !== 'app/globals.css');
-  if (!uiFiles.some(f => f.path === 'app/page.tsx')) throw new AiError('The AI did not return the main screen. Try again.');
-  let all = merge(files, uiFiles);
+  const pageFile = page.files.find(f => f.path === 'app/page.tsx');
+  if (!pageFile) throw new AiError('The AI did not return the main screen. Try again.');
+  let all = merge(files, [pageFile]);
+
+  steps.push('components');
+  const parts = await stage({
+    label: 'components', model, maxTokens: 8000,
+    system: `You are a senior front-end engineer adding the components the main screen imports. TypeScript, client components where needed, no new CSS files, real props and typed state. Each file under 140 lines and complete.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['components/Card.tsx']))}`,
+    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe main screen (return the 1-3 components it imports, matching the import paths exactly):\n${pageFile.content.slice(0, 5000)}\n\nSTYLESHEET CLASSES:\n${css.files[0].content.slice(0, 6000)}`,
+  }).catch(() => null);
+  if (parts) all = merge(all, parts.files.filter(f => /^components\//.test(f.path) && /\.(tsx|ts)$/.test(f.path)));
 
   steps.push('data');
   const api = await stage({
     model, maxTokens: 8000, label: 'data',
     system: `You are a senior Next.js engineer adding the server side of the app. Plain TypeScript, no database packages: persist to a JSON file in .data/ with an in-memory cache and typed helpers in lib/store.ts.\n${JSON_SHAPE(fileSpec(['lib/store.ts', 'app/api/items/route.ts']))}\nRules: one Route Handler per noun with GET/POST (and PUT/DELETE where the UI needs them), zod-free manual validation, proper status codes, no secrets. The client UI already calls these; keep the shapes simple.`,
-    user: `App: ${site.name}\nBrief: ${prompt}\nExisting client files: ${uiFiles.map(f => f.path).join(', ')}\n\nReturn the store plus at least one API route that the screen can actually use.`,
+    user: `App: ${site.name}\nBrief: ${prompt}\nExisting client files: ${all.filter(f => /\.(tsx|ts)$/.test(f.path)).map(f => f.path).join(', ')}\n\nReturn the store plus at least one API route that the screen can actually use.`,
   }).catch(() => null);
   if (api) all = merge(all, api.files.filter(f => /^(lib|app\/api)\//.test(f.path)));
 
@@ -272,10 +280,30 @@ export function audit(kind: Kind, files: AppFile[]): string[] {
   return issues.slice(0, 6);
 }
 
+/** The model forgets the local <link>/<script> wiring surprisingly often; unstyled output is unacceptable, so
+ *  guarantee it deterministically instead of hoping the prompt is obeyed. */
+function wire(files: AppFile[]): AppFile[] {
+  const hasCss = files.some(f => f.path === 'styles.css');
+  const hasJs = files.some(f => f.path === 'main.js');
+  return files.map(f => {
+    if (!/\.html$/i.test(f.path) || f.path === 'preview.html') return f;
+    let html = f.content;
+    if (hasCss && !/href=["'][^"']*styles\.css["']/i.test(html)) {
+      const link = '<link rel="stylesheet" href="styles.css">';
+      html = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, '  ' + link + '\n</head>') : link + html;
+    }
+    if (hasJs && !/src=["'][^"']*main\.js["']/i.test(html)) {
+      const tag = '<script src="main.js" defer></script>';
+      html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, '  ' + tag + '\n</body>') : html + tag;
+    }
+    return { path: f.path, content: html };
+  });
+}
+
 function finalise(files: AppFile[]): AppFile[] {
   const seen = new Set<string>(); const out: AppFile[] = [];
   for (const f of files) { if (seen.has(f.path)) continue; seen.add(f.path); out.push({ path: f.path, content: f.content }); }
-  return cleanFiles(out);
+  return wire(cleanFiles(out));
 }
 
 export async function build(opts: { kind: Kind; prompt: string; model?: string; tier: string }): Promise<BuildResult> {
