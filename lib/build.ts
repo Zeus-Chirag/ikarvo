@@ -504,7 +504,13 @@ const MAIN_JS = `(function () {
 function finalise(files: AppFile[]): AppFile[] {
   const seen = new Set<string>(); const out: AppFile[] = [];
   for (const f of files) { if (seen.has(f.path)) continue; seen.add(f.path); out.push({ path: f.path, content: f.content }); }
-  return wire(cleanFiles(out));
+  const cleaned = cleanFiles(out);
+  const pages = new Set(cleaned.map(f => f.path));
+  // A nav link to a page the build never produced is a 404 in the preview; point those at "#".
+  const linked = cleaned.map(f => f.content.includes('.html"')
+    ? { ...f, content: f.content.replace(/href="([^"#:?]+\.html)"/gi, (m, target) => (pages.has(target) ? m : 'href="#"')) }
+    : f);
+  return wire(linked);
 }
 
 export async function build(opts: { kind: Kind; prompt: string; model?: string; tier: string }): Promise<BuildResult> {
