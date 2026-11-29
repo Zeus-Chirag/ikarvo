@@ -1,0 +1,285 @@
+import 'server-only';
+import { chat, parseJson, AiError } from '@/lib/ai';
+import { cleanFiles, type AppFile, type Kind } from '@/lib/appfiles';
+
+/**
+ * Staged build pipeline. A single call returning 12 files used to be both truncated and mediocre: the model had
+ * no design system to follow and no room to finish. Each stage here writes one artefact against a shared, explicit
+ * design standard, so the CSS, the markup and the copy agree with each other and every call fits its budget.
+ */
+
+type Site = { name: string; tagline: string; description: string; fonts: string };
+export type BuildResult = { files: AppFile[]; site: Site; steps: string[] };
+
+/** The design standard every stage is held to. Concrete on purpose: vague briefs produce generic output. */
+const STANDARD = `DESIGN STANDARD (non-negotiable, this is what separates a premium site from a template):
+- Type. Load exactly one approved pairing from Google Fonts with <link rel="preconnect"> + one <link>:
+  A) display "Fraunces" (600/700, optical size) + body "Inter" (400/500/600)
+  B) display "Instrument Serif" (400) + body "Inter"
+  C) display "Sora" (600) + body "Inter"
+  D) display "Playfair Display" (600) + body "Source Sans 3"
+  Display font only for h1/h2/quotes; UI text is always the body font. Define a fluid scale on :root with clamp():
+  --step--1 .. --step-5, ratio at least 1.25 between steps, h1 clamp(2.4rem, 5.5vw, 4.6rem), h2 clamp(1.8rem, 3.4vw, 2.8rem).
+  Body 1rem/1.65, measure 62-72ch, headings letter-spacing -.02em to -.035em, text-wrap: balance on headings.
+- Space. 4px base unit; tokens --space-1..--space-12. Section vertical padding clamp(72px, 9vw, 136px).
+  Content shell --wrap: min(1200px, calc(100% - 2 * clamp(20px, 5vw, 48px))). Rhythm repeats; no random margins.
+- Colour. Tokens on :root: --bg, --surface, --surface-2, --text, --muted, --line, --accent, --accent-ink, --ok.
+  One accent plus a neutral ramp. Text/background contrast must pass WCAG AA. NO generic indigo/violet hero gradient.
+  Depth comes from 1px hairline borders (--line) + two layered shadows (--shadow-1, --shadow-2) and radii 10-20px.
+  A single soft radial glow or grain is allowed; not five.
+- Motion. Transitions 160-240ms cubic-bezier(.2,.7,.2,1) on transform/opacity/colour. Hover moves at most 2px.
+  Wrap all motion in @media (prefers-reduced-motion: reduce). Never animate layout properties.
+- Components. Sticky top nav with backdrop-filter blur + border-bottom, logo + links + one primary CTA, working
+  mobile menu under 860px. Hero = eyebrow label, h1 (2 lines max on desktop), sub, two CTAs, proof row (logos/stats).
+  Alternate section layouts; do not stack three centred text blocks. Feature cards use inline SVG icons
+  (24px, stroke currentColor, 1.5 width) - NEVER emoji as icons. Testimonials carry a real name, role and company.
+  Pricing has 3 tiers with one highlighted. FAQ uses <details>/<summary>. Footer has 3-4 labelled columns + legal row.
+- Content. Specific and plausible: invent a real-sounding brand, concrete numbers, prices, cities, names. Every
+  sentence must be about this business. FORBIDDEN: lorem ipsum, "Your Company", "Brand Name", "placeholder",
+  example.com, TODO, "Lorem", bracketed filler like [product].
+- Accessibility. Semantic landmarks (header/nav/main/section/footer), one h1, skip link, :focus-visible rings,
+  labelled form inputs, alt text on every image, aria-expanded on the mobile menu toggle.
+- Responsive. At least three @media breakpoints (1024px, 860px, 560px). Nothing may overflow at 390px wide;
+  tap targets >= 44px; grids collapse to one column.
+- Forbidden overall: centred-everything page, identical repeated sections, system-font-only typography,
+  unstyled default buttons, wall of text with no visual hierarchy.`;
+
+const JSON_SHAPE = (paths: string) => `Return ONLY JSON: {"site":{"name":"...","tagline":"...","description":"..."},"files":[${paths}]}. No markdown, no commentary.`;
+
+const fileSpec = (paths: string[]) => paths.map(p => `{"path":"${p}","content":"..."}`).join(',');
+
+const SAFE_PATH = /^(?!\/)(?!.*\.\.)[a-zA-Z0-9_\-./]{1,120}$/;
+const OK_EXT = /\.(html|css|js|mjs|cjs|jsx|ts|tsx|json|svg|txt|md|webmanifest)$/i;
+
+/** Clean one stage's output: per-file validation without requiring the project's entry file to be present yet. */
+function filesFrom(input: unknown): AppFile[] {
+  if (!Array.isArray(input)) throw new AiError('The AI returned no files. Try again.');
+  const out: AppFile[] = []; const seen = new Set<string>();
+  for (const raw of input.slice(0, 12)) {
+    const path = String((raw as AppFile)?.path ?? '').replace(/^\.?\//, '').trim();
+    const content = String((raw as AppFile)?.content ?? '');
+    if (!SAFE_PATH.test(path) || !OK_EXT.test(path) || !content.trim()) continue;
+    if (seen.has(path)) continue; seen.add(path); out.push({ path, content });
+  }
+  if (!out.length) throw new AiError('The AI returned an empty file set. Try again.');
+  return out;
+}
+
+function siteFrom(raw: unknown, fallback: string): Site {
+  const s = (raw ?? {}) as Partial<Site>;
+  const name = String(s.name || '').trim().slice(0, 60) || fallback.slice(0, 40);
+  return {
+    name,
+    tagline: String(s.tagline || '').trim().slice(0, 140),
+    description: String(s.description || '').trim().slice(0, 200) || `${name} - ${fallback.slice(0, 100)}`,
+    fonts: String(s.fonts || '').trim().slice(0, 200),
+  };
+}
+
+/** One JSON stage, retried once: a truncated or malformed answer should not kill a build the user paid for. */
+async function stage(opts: { system: string; user: string; maxTokens: number; model?: string; retryNote?: string }): Promise<{ site?: Partial<Site>; files: AppFile[] }> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { content } = await chat({
+      system: opts.system + (attempt && opts.retryNote ? `\n\n${opts.retryNote}` : ''),
+      user: opts.user, maxTokens: opts.maxTokens, temperature: attempt ? 0.15 : 0.4, json: true, model: opts.model,
+    });
+    try { const parsed = parseJson<{ site?: Partial<Site>; files: AppFile[] }>(content); return { site: parsed.site, files: filesFrom(parsed.files) }; }
+    catch (e) { last = e; }
+  }
+  throw last instanceof AiError ? last : new AiError('The AI response was not valid JSON. Try again.');
+}
+
+const RETRY = 'Your previous answer was cut off or malformed. Return a SMALLER, complete result: fewer files, shorter content, and make sure the JSON closes properly.';
+
+/* ---------------------------------------------------------------- site ---------------------------------------------------------------- */
+
+async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
+  const steps: string[] = ['design'];
+  // Stage 1: the stylesheet IS the design. Generating it alone keeps all the attention on type, rhythm and colour.
+  const css = await stage({
+    model, maxTokens: 9000, retryNote: RETRY,
+    system: `You are a senior product designer writing the production stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the complete stylesheet: reset, :root tokens, typography, layout shell, nav, hero, sections, cards, buttons, pricing, testimonial, FAQ, footer, forms, utilities, three breakpoints, reduced-motion. 400-700 lines. Every component below is styled here; later stages only add class names you define.`,
+    user: `Brand/site brief: ${prompt}\nChoose the font pairing that fits the brand and include its Google Fonts URL in the "site" object ("fonts").`,
+  });
+  const site = siteFrom(css.site, prompt);
+  let files = css.files;
+
+  // Stage 2: index.html consumes those classes; it must not invent new ones.
+  steps.push('hero');
+  const home = await stage({
+    model, maxTokens: 11000, retryNote: RETRY,
+    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names; add no new CSS except a tiny <style> block for one-off spacing.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nmain.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
+    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
+  });
+  files = merge(files, home.files);
+
+  // Stage 3: the remaining pages, sharing the real header/footer extracted from index.html.
+  steps.push('pages');
+  const index = files.find(f => f.path === 'index.html')?.content ?? '';
+  const header = (index.match(/<header[\s\S]*?<\/header>/i)?.[0] ?? '').slice(0, 2600);
+  const footer = (index.match(/<footer[\s\S]*?<\/footer>/i)?.[0] ?? '').slice(0, 2600);
+  const extra = await stage({
+    model, maxTokens: 11000, retryNote: RETRY,
+    system: `You are a senior front-end engineer adding pages to an EXISTING static site. Reuse the stylesheet classes and the exact header/footer markup given to you; only the <main> content changes. Every page: full <!doctype html>, SEO <title> and meta description, relative links to styles.css and main.js.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['features.html', 'pricing.html', 'about.html']))}`,
+    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\nReturn 2-3 pages that fit this brief (e.g. features.html, pricing.html, about.html, contact.html).\n\nHEADER (copy verbatim, set aria-current on the active link):\n${header}\n\nFOOTER (copy verbatim):\n${footer}\n\nSTYLESHEET CLASSES:\n${files[0].content.slice(0, 9000)}`,
+  }).catch(() => ({ files: [] as AppFile[] })); // Extra pages are a bonus: never lose the build over them
+  files = merge(files, extra.files);
+
+  // Stage 4: polish the CSS against the now-known markup, then repair any audit findings in one pass.
+  steps.push('polish');
+  const issues = audit(kindOf(files), files);
+  const polished = await stage({
+    model, maxTokens: 9000, retryNote: RETRY,
+    system: `You are a senior design engineer doing a final polish pass on a finished site. Return the COMPLETE improved styles.css - do not truncate it. Raise quality without changing class names or markup.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nSpecifically: tighten the type scale and spacing rhythm, deepen the palette contrast, add the hover/focus/active states, make sure nothing overflows at 390px.`,
+    user: `Site: ${site.name}\nBrief: ${prompt}\nKnown issues to fix: ${issues.length ? issues.join('; ') : 'none - focus on polish'}\n\nCURRENT styles.css:\n${files[0].content}`,
+  }).catch(() => null);
+  if (polished?.files[0]?.path === 'styles.css') files = merge(files, polished.files);
+
+  return { files: finalise(files), site, steps };
+}
+
+/* ----------------------------------------------------------------- web ----------------------------------------------------------------- */
+
+const pkg = (name: string) => JSON.stringify({
+  name: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'app',
+  version: '0.1.0', private: true,
+  scripts: { dev: 'next dev', build: 'next build', start: 'next start' },
+  dependencies: { next: '15.1.0', react: '19.0.0', 'react-dom': '19.0.0' },
+  devDependencies: { typescript: '^5', '@types/node': '^22', '@types/react': '^19', '@types/react-dom': '^19' },
+}, null, 2);
+
+const TSCONFIG = JSON.stringify({
+  compilerOptions: {
+    target: 'ES2022', lib: ['dom', 'dom.iterable', 'esnext'], allowJs: true, skipLibCheck: true, strict: true,
+    noEmit: true, esModuleInterop: true, module: 'esnext', moduleResolution: 'bundler', resolveJsonModule: true,
+    isolatedModules: true, jsx: 'preserve', incremental: true, plugins: [{ name: 'next' }], paths: { '@/*': ['./*'] },
+  },
+  include: ['next-env.d.ts', '**/*.ts', '**/*.tsx', '.next/types/**/*.ts'], exclude: ['node_modules'],
+}, null, 2);
+
+const layout = (site: Site) => `import type { Metadata } from 'next';
+import './globals.css';
+
+export const metadata: Metadata = {
+  title: ${JSON.stringify(site.name)},
+  description: ${JSON.stringify(site.description)},
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>{children}</body>
+    </html>
+  );
+}
+`;
+
+async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
+  const steps: string[] = ['design'];
+  const css = await stage({
+    model, maxTokens: 9000, retryNote: RETRY,
+    system: `You are a senior product designer writing app/globals.css for a Next.js 15 App Router product.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/globals.css']))}\nThis is an APPLICATION, not a marketing site: include app shell, sidebar or topbar, cards, tables, badges, buttons, inputs, empty states, toasts, modal. Dark surfaces allowed; keep tokens identical in name.`,
+    user: `App brief: ${prompt}`,
+  });
+  const site = siteFrom(css.site, prompt);
+  const files: AppFile[] = [
+    ...css.files,
+    { path: 'package.json', content: pkg(site.name) },
+    { path: 'tsconfig.json', content: TSCONFIG },
+    { path: 'next.config.mjs', content: `/** @type {import('next').NextConfig} */\nconst nextConfig = { reactStrictMode: true };\nexport default nextConfig;\n` },
+    { path: 'app/layout.tsx', content: layout(site) },
+  ];
+
+  steps.push('screens');
+  const ui = await stage({
+    model, maxTokens: 12000, retryNote: RETRY,
+    system: `You are a senior front-end engineer building a Next.js 15 App Router UI against an EXISTING globals.css. Import it nowhere (layout does). Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx', 'components/Dashboard.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (filters, tabs, modals, forms, optimistic updates), realistic seeded data, loading and empty states. 1-5 files total, main screen in app/page.tsx.`,
+    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${css.files[0].content.slice(0, 13000)}`,
+  });
+  const uiFiles = ui.files.filter(f => /\.(tsx|ts|css)$/.test(f.path) && f.path !== 'app/globals.css');
+  if (!uiFiles.some(f => f.path === 'app/page.tsx')) throw new AiError('The AI did not return the main screen. Try again.');
+  let all = merge(files, uiFiles);
+
+  steps.push('data');
+  const api = await stage({
+    model, maxTokens: 8000, retryNote: RETRY,
+    system: `You are a senior Next.js engineer adding the server side of the app. Plain TypeScript, no database packages: persist to a JSON file in .data/ with an in-memory cache and typed helpers in lib/store.ts.\n${JSON_SHAPE(fileSpec(['lib/store.ts', 'app/api/items/route.ts']))}\nRules: one Route Handler per noun with GET/POST (and PUT/DELETE where the UI needs them), zod-free manual validation, proper status codes, no secrets. The client UI already calls these; keep the shapes simple.`,
+    user: `App: ${site.name}\nBrief: ${prompt}\nExisting client files: ${uiFiles.map(f => f.path).join(', ')}\n\nReturn the store plus at least one API route that the screen can actually use.`,
+  }).catch(() => null);
+  if (api) all = merge(all, api.files.filter(f => /^(lib|app\/api)\//.test(f.path)));
+
+  steps.push('preview');
+  const preview = await stage({
+    model, maxTokens: 10000, retryNote: RETRY,
+    system: `You are a senior front-end engineer producing preview.html: ONE self-contained HTML document (inline CSS and JS, no external JS) that faithfully renders this app's main screen with working client-side interactions. It is what the user sees live.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}\nMatch the app's palette, type and layout. All state in JS variables; seeded data. No <img> from the file system.`,
+    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${css.files[0].content.slice(0, 9000)}\n\nThe main screen:\n${(all.find(f => f.path === 'app/page.tsx')?.content ?? '').slice(0, 7000)}`,
+  });
+  all = merge(all, preview.files.filter(f => f.path === 'preview.html'));
+  if (!all.some(f => f.path === 'preview.html')) throw new AiError('The AI did not return a preview. Try again.');
+  return { files: finalise(all), site, steps };
+}
+
+/* ---------------------------------------------------------------- mobile --------------------------------------------------------------- */
+
+async function buildMobile(prompt: string, model?: string): Promise<BuildResult> {
+  const r = await stage({
+    model, maxTokens: 12000, retryNote: RETRY,
+    system: `You are a senior React Native engineer and mobile designer. Produce an Expo (SDK 52) app.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['package.json', 'app.json', 'App.js']))}\nRules: App.js holds the WHOLE UI with a default export and imports ONLY from "react", "react-native" and "expo-status-bar" (it is previewed through react-native-web). package.json: expo, react, react-native, expo-status-bar, "main": "node_modules/expo/AppEntry.js". Use StyleSheet.create, SafeAreaView, ScrollView/FlatList, Pressable, TextInput; design for 390x844 with a bottom tab bar and touch targets >= 44px. Realistic seeded data, working local state.`,
+    user: prompt,
+  });
+  return { files: finalise(r.files), site: siteFrom(r.site, prompt), steps: ['build'] };
+}
+
+/* ---------------------------------------------------------------- shared --------------------------------------------------------------- */
+
+function merge(base: AppFile[], add: AppFile[]): AppFile[] {
+  const map = new Map(base.map(f => [f.path, f]));
+  for (const f of add) map.set(f.path, f);
+  return [...map.values()];
+}
+
+function kindOf(files: AppFile[]): Kind {
+  if (files.some(f => f.path === 'package.json' && /react-native|expo/.test(f.content))) return 'mobile';
+  if (files.some(f => f.path === 'app/page.tsx')) return 'web';
+  return 'site';
+}
+
+const PLACEHOLDER = /lorem ipsum|your company|your-company|brand name|placeholder\.(com|org|net)|example\.com|(^|\s)TODO(\s|:)|\[(?:product|company|brand|insert)[^\]]*\]/i;
+
+/** Cheap deterministic audit. Findings are fed to the polish stage instead of blocking the build. */
+export function audit(kind: Kind, files: AppFile[]): string[] {
+  const issues: string[] = [];
+  const by = (p: RegExp) => files.filter(f => p.test(f.path)).map(f => f.content).join('\n');
+  const css = by(/\.css$/), html = by(/\.html$/);
+  if (kind !== 'mobile') {
+    const media = (css.match(/@media/g) ?? []).length;
+    if (media < 2) issues.push(`only ${media} media query - add responsive breakpoints`);
+    if (!/:focus-visible/.test(css)) issues.push('no :focus-visible styles');
+    if (!/:hover/.test(css)) issues.push('no hover states');
+    if (!/--[a-z0-9-]+\s*:/.test(css)) issues.push('no CSS custom property tokens');
+    if (!/clamp\(/.test(css)) issues.push('no fluid clamp() type scale');
+  }
+  if (html) {
+    if (!/<meta[^>]+name=["']description["']/i.test(html)) issues.push('missing meta description');
+    if ((html.match(/<h1[\s>]/gi) ?? []).length > 2) issues.push('too many h1 elements');
+    const imgs = html.match(/<img\b[^>]*>/gi) ?? [];
+    const noAlt = imgs.filter(t => !/\balt\s*=/.test(t)).length;
+    if (noAlt) issues.push(`${noAlt} image(s) without alt text`);
+  }
+  const placeholderIn = files.filter(f => /\.(html|tsx|jsx|css|js)$/.test(f.path) && PLACEHOLDER.test(f.content.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, '')));
+  if (placeholderIn.length) issues.push(`placeholder copy in ${placeholderIn.map(f => f.path).join(', ')}`);
+  return issues.slice(0, 6);
+}
+
+function finalise(files: AppFile[]): AppFile[] {
+  const seen = new Set<string>(); const out: AppFile[] = [];
+  for (const f of files) { if (seen.has(f.path)) continue; seen.add(f.path); out.push({ path: f.path, content: f.content }); }
+  return cleanFiles(out);
+}
+
+export async function build(opts: { kind: Kind; prompt: string; model?: string; tier: string }): Promise<BuildResult> {
+  if (opts.kind === 'site') return buildSite(opts.prompt, opts.model);
+  if (opts.kind === 'web') return buildWeb(opts.prompt, opts.model);
+  return buildMobile(opts.prompt, opts.model);
+}

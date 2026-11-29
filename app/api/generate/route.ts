@@ -7,6 +7,7 @@ import { chat, AiError } from '@/lib/ai';
 import { fail, readJson, str } from '@/lib/http';
 import { parseJson } from '@/lib/ai';
 import { cleanFiles, KINDS, type AppFile, type Kind } from '@/lib/appfiles';
+import { build } from '@/lib/build';
 export const runtime = 'nodejs';
 export const maxDuration = 300;
 
@@ -16,8 +17,6 @@ const TIER_CFG: Record<Tier, { model: () => string; maxTokens: number; plan: boo
   pro: { model: () => envValue('AI_MODEL_PRO') || envValue('AI_MODEL') || 'anthropic/claude-sonnet-4.5', maxTokens: 16000, plan: true, review: false },
   max: { model: () => envValue('AI_MODEL_MAX') || 'anthropic/claude-opus-4.1', maxTokens: 32000, plan: true, review: true },
 };
-const PLANNER = `You are a principal product engineer. Write a concise build plan for the request: the file list with one-line purposes, screens/pages, data model, key interactions and visual direction. Plain text, under 300 words. No code.`;
-const REVIEW = `\n\nYou are now REVIEWING a previous attempt. Check it against the request and plan: fix bugs, broken imports/links, missing required files, unhandled states, accessibility and visual polish. Return the complete corrected file set in the same JSON format.`;
 
 const SYSTEM = `You are a senior product engineer and designer. Produce one complete, production-quality, standalone HTML document for the user's app.
 Rules:
@@ -80,29 +79,17 @@ export async function POST(req: Request) {
   const limited = await consumeQuota(actor, 30, 'generate'); if (limited) return limited;
   const extra = web ? '\n\nYou may use real photos from https://images.unsplash.com (hot-linked) where they help.' : '';
   if (kind) try {
-    const steps: string[] = []; let plan = '';
-    if (cfg.plan) { plan = (await chat({ system: PLANNER, temperature: 0.2, maxTokens: 1500, model: tm, user: `PROJECT TYPE: ${kind}\n\nREQUEST:\n${prompt}${prevFiles ? `\n\nCURRENT FILES: ${prevFiles.map(f => f.path).join(', ')}` : ''}` })).content; steps.push('plan'); }
-    const brief = prevFiles ? `Revise this project. Keep everything that works unless asked otherwise. Return the complete file set.\n\nREQUEST:\n${prompt}\n\nCURRENT FILES:\n${JSON.stringify(prevFiles).slice(0, 60000)}` : `Build:\n${prompt}`;
-    const build = (system: string, user: string) => chat({ system, temperature, maxTokens: cfg.maxTokens, json: true, model: tm, user });
-    let built = await build(SYSTEMS[kind] + extra, plan ? `${brief}\n\nPLAN:\n${plan}` : brief);
-    let parsed: { files: AppFile[] };
-    try { parsed = parseJson<{ files: AppFile[] }>(built.content); }
-    catch {
-      // A long multi-file answer can be cut off before its JSON closes (seen on web apps, where 12 files of
-      // TypeScript do not fit one response). Ask once more for a smaller complete project instead of failing
-      // a build the user just spent credits on.
-      built = await build(SYSTEMS[kind] + extra + '\n\nYour previous answer was cut off before the JSON closed. Return a SMALLER project: at most 6 files, each under 120 lines, every file finished. Valid JSON only.', brief);
-      parsed = parseJson<{ files: AppFile[] }>(built.content);
-      steps.push('retry-smaller');
+    // A fresh build goes through the staged pipeline (design system -> screens -> data -> preview), so every call
+    // fits its token budget and the result follows one explicit design standard. Revisions keep the previous
+    // project in context and are cheapest as a single pass.
+    if (prevFiles) {
+      const built = await chat({ system: SYSTEMS[kind] + extra, temperature, maxTokens: cfg.maxTokens, json: true, model: tm,
+        user: `Revise this project. Keep everything that works unless asked otherwise. Return the complete file set.\n\nREQUEST:\n${prompt}\n\nCURRENT FILES:\n${JSON.stringify(prevFiles).slice(0, 60000)}` });
+      const revised = cleanFiles(parseJson<{ files: AppFile[] }>(built.content).files);
+      return NextResponse.json({ files: revised, model: built.model, kind, tier, steps: ['revise'] });
     }
-    let files = cleanFiles(parsed.files); const model = built.model; steps.push('build');
-    if (cfg.review) try {
-      const rv = await chat({ system: SYSTEMS[kind] + extra + REVIEW, temperature: 0.2, maxTokens: cfg.maxTokens, json: true, model: tm, user: `REQUEST:\n${prompt}\n\nPLAN:\n${plan}\n\nFILES:\n${JSON.stringify(files).slice(0, 90000)}` });
-      files = cleanFiles(parseJson<{ files: AppFile[] }>(rv.content).files); steps.push('review');
-    } catch { steps.push('review-skipped'); }
-    if (kind === 'web' && !files.some(f => f.path === 'preview.html')) throw new AiError('The AI did not return a preview for this web app. Try again.');
-    if (kind === 'mobile' && !files.some(f => /^(src\/)?App\.(js|jsx|tsx|ts)$/.test(f.path))) throw new AiError('The AI did not return App.js for this mobile app. Try again.');
-    return NextResponse.json({ files, model, kind, tier, steps });
+    const r = await build({ kind, prompt, model: tm, tier });
+    return NextResponse.json({ files: r.files, model: tm, kind, tier, steps: r.steps });
   } catch (e) { await refund(actor, 'generate'); const err = e instanceof AiError ? e : new AiError(e instanceof Error ? e.message : String(e)); return fail(err.status, err.message, err.status === 503 ? ['AI_API_KEY'] : undefined); }
   try {
     const { content, model } = await chat({ system: SYSTEM, temperature: 0.3, maxTokens: cfg.maxTokens, model: tm,
