@@ -252,6 +252,8 @@ type StageOpts = {
   label: string; system: string; user: string; maxTokens: number; model?: string;
   /** Flags a stage that parsed fine but produced something too thin to ship, so it gets one better attempt. */
   check?: (files: AppFile[], site?: Partial<Site>) => string | null;
+  /** A single-file stage whose model sometimes answers with raw source instead of JSON; accept that as the file. */
+  rawPath?: string;
 };
 async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: AppFile[] }> {
   let last: unknown; let prevFinish = ''; let prevLen = 0; let complaint = '';
@@ -267,7 +269,19 @@ async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: Ap
       const issue = opts.check?.(files, parsed.site) ?? null;
       if (issue) { complaint = issue; last = new Error(issue); continue; }
       return { site: parsed.site, files };
-    } catch (e) { last = e as Error; }
+    } catch (e) {
+      // Some single-file stages (preview, screens) answer in raw source instead of the JSON envelope. Take it.
+      if (opts.rawPath && /^\s*</.test(content)) {
+        const raw = content.replace(/^```[a-z]*\n?/i, '').replace(/```\s*$/, '');
+        try {
+          const files = [{ path: opts.rawPath, content: raw.trim() }];
+          const issue = opts.check?.(files, undefined) ?? null;
+          if (!issue) return { files };
+          complaint = issue; last = new Error(issue); continue;
+        } catch { /* fall through to the normal error */ }
+      }
+      last = e as Error;
+    }
   }
   const msg = last instanceof Error ? last.message : String(last);
   throw new AiError(`The ${opts.label} step came back incomplete (${msg}; ${prevLen} chars, finish=${prevFinish || 'unknown'}). Try again.`);
@@ -406,7 +420,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   // app/page.tsx can then fall back to a real shell without losing the deliverable.
   steps.push('preview');
   const preview = await stage({
-    label: 'preview', model, maxTokens: 6000,
+    label: 'preview', model, maxTokens: 6000, rawPath: 'preview.html',
     system: `You are a senior front-end engineer producing preview.html: the main screen of an app, as a plain HTML document. The project's stylesheet is inlined into it automatically for you - do NOT paste the stylesheet, do NOT add a <link>. Use the SAME class names it defines, add a small <style> block (under 40 lines) for anything the stylesheet lacks, and a <script> at the end for working interactions with seeded data. Required: a header with the product name and nav, a page heading that states what this screen is for, at least 8 real content items (cards, rows or list entries with realistic values), two controls that visibly do something (filter/tab/segment, search, add, toggle, modal) and an empty state. 90-140 lines and under 7500 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${appCss.slice(0, 7000)}`,
     check: f => {
@@ -422,7 +436,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   } else {
     // The full-screen ask can truncate. Try once more for markup only, then fall back to the generic shell.
     const compact = await stage({
-      label: 'preview2', model, maxTokens: 5000,
+      label: 'preview2', model, maxTokens: 5000, rawPath: 'preview.html',
       system: `Return ONLY the inner HTML of an app screen - no <html>, <head>, <style>, <link> or stylesheet. A semantic fragment: header with nav, h1, toolbar with two working controls, a list or grid of at least 8 items with realistic values, and a small <script> (max 30 lines) at the end that filters, toggles, adds or opens a modal. Use the stylesheet's class names: card, btn, btn primary, badge, grid, row, muted, small, kicker. 60-110 lines, under 6000 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
       user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${appCss.slice(0, 5000)}`,
       check: f => ((f.find(x => x.path === 'preview.html')?.content.length ?? 0) < 600 ? 'the markup was too short' : null),
