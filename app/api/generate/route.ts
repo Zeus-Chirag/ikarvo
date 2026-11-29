@@ -83,8 +83,19 @@ export async function POST(req: Request) {
     const steps: string[] = []; let plan = '';
     if (cfg.plan) { plan = (await chat({ system: PLANNER, temperature: 0.2, maxTokens: 1500, model: tm, user: `PROJECT TYPE: ${kind}\n\nREQUEST:\n${prompt}${prevFiles ? `\n\nCURRENT FILES: ${prevFiles.map(f => f.path).join(', ')}` : ''}` })).content; steps.push('plan'); }
     const brief = prevFiles ? `Revise this project. Keep everything that works unless asked otherwise. Return the complete file set.\n\nREQUEST:\n${prompt}\n\nCURRENT FILES:\n${JSON.stringify(prevFiles).slice(0, 60000)}` : `Build:\n${prompt}`;
-    const built = await chat({ system: SYSTEMS[kind] + extra, temperature, maxTokens: cfg.maxTokens, json: true, model: tm, user: plan ? `${brief}\n\nPLAN:\n${plan}` : brief });
-    let files = cleanFiles(parseJson<{ files: AppFile[] }>(built.content).files); const model = built.model; steps.push('build');
+    const build = (system: string, user: string) => chat({ system, temperature, maxTokens: cfg.maxTokens, json: true, model: tm, user });
+    let built = await build(SYSTEMS[kind] + extra, plan ? `${brief}\n\nPLAN:\n${plan}` : brief);
+    let parsed: { files: AppFile[] };
+    try { parsed = parseJson<{ files: AppFile[] }>(built.content); }
+    catch {
+      // A long multi-file answer can be cut off before its JSON closes (seen on web apps, where 12 files of
+      // TypeScript do not fit one response). Ask once more for a smaller complete project instead of failing
+      // a build the user just spent credits on.
+      built = await build(SYSTEMS[kind] + extra + '\n\nYour previous answer was cut off before the JSON closed. Return a SMALLER project: at most 6 files, each under 120 lines, every file finished. Valid JSON only.', brief);
+      parsed = parseJson<{ files: AppFile[] }>(built.content);
+      steps.push('retry-smaller');
+    }
+    let files = cleanFiles(parsed.files); const model = built.model; steps.push('build');
     if (cfg.review) try {
       const rv = await chat({ system: SYSTEMS[kind] + extra + REVIEW, temperature: 0.2, maxTokens: cfg.maxTokens, json: true, model: tm, user: `REQUEST:\n${prompt}\n\nPLAN:\n${plan}\n\nFILES:\n${JSON.stringify(files).slice(0, 90000)}` });
       files = cleanFiles(parseJson<{ files: AppFile[] }>(rv.content).files); steps.push('review');
