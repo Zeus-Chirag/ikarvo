@@ -1,6 +1,6 @@
 import { plans } from '@/lib/plans';
 import Pricing from '@/components/Pricing';
-import { appUrl, featureStatus } from '@/lib/env';
+import { appUrl } from '@/lib/env';
 import Link from 'next/link';
 import ThemeToggle from '@/components/ThemeToggle';
 import Icon from '@/components/Icon';

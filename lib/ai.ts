@@ -1,18 +1,16 @@
 import 'server-only';
 import { envValue } from '@/lib/env';
+import { aiProvider, normModel } from '@/lib/aiprovider';
 
 export class AiError extends Error { constructor(message: string, public status = 502) { super(message); } }
 
 export async function chat(opts: { system: string; user: string; temperature?: number; maxTokens?: number; json?: boolean; model?: string }) {
-  const key = envValue('AI_API_KEY');
-  if (!key) throw new AiError('AI generation is coming soon. We will email you when it is switched on for your workspace.', 503);
-  const base = (envValue('AI_BASE_URL') || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
-  const gemini = base.includes('generativelanguage.googleapis.com');
-  const fallback = gemini ? 'gemini-3.5-flash' : 'openai/gpt-4o-mini';
-  // Gemini's OpenAI-compatible endpoint only knows bare gemini-* ids: strip "google/" and ignore other vendors' ids.
-  const norm = (m?: string) => { if (!m) return ''; if (!gemini) return m; const id = m.replace(/^(google|models)\//, ''); return /^gemini-/.test(id) ? id : ''; };
-  const primary = norm(opts.model) || norm(envValue('AI_MODEL')) || fallback;
-  const chain = [primary, ...(envValue('AI_FALLBACK_MODELS') || '').split(',').map(x => norm(x.trim())).filter(Boolean), ...(gemini ? ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'] : [])].filter((m, i, a) => a.indexOf(m) === i);
+  const provider = aiProvider();
+  if (!provider) throw new AiError('AI generation is coming soon. We will email you when it is switched on for your workspace.', 503);
+  const { key, base } = provider;
+  const gemini = provider.id === 'gemini';
+  // A caller-supplied model wins (normalised per provider), then the env-configured chain.
+  const chain = [normModel(opts.model, gemini), ...provider.chain].filter((m, i, a) => m && a.indexOf(m) === i);
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` };
   if (envValue('AI_HTTP_REFERER')) headers['HTTP-Referer'] = envValue('AI_HTTP_REFERER');
   if (envValue('AI_APP_TITLE')) headers['X-Title'] = envValue('AI_APP_TITLE');

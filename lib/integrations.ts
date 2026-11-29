@@ -1,5 +1,4 @@
 import 'server-only';
-import { cookies } from 'next/headers';
 import { unseal } from '@/lib/seal';
 import { envValue } from '@/lib/env';
 import { connValue } from '@/lib/conn';

@@ -10,3 +10,5 @@ tsconfig.tsbuildinfo
 /.next-build/
 /.next-meta/
 dev.log
+.vercel
+.env*

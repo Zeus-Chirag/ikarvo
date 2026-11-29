@@ -1,6 +1,5 @@
 import { connValue, dropConn } from '@/lib/conn';
 import 'server-only';
-import { cookies } from 'next/headers';
 import { envValue as v } from '@/lib/env';
 import { unseal } from '@/lib/seal';
 export const GOOGLE_SCOPES = ['https://www.googleapis.com/auth/webmasters.readonly', 'https://www.googleapis.com/auth/analytics.readonly'];

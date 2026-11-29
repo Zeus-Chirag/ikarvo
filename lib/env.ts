@@ -1,6 +1,9 @@
 // Central, server-only view of configuration. Never return secret values from here.
-const v = (k: string) => (process.env[k] ?? '').trim();
-export const envValue = v;
+import { envValue } from '@/lib/envcore';
+import { aiSummary, aiProvider } from '@/lib/aiprovider';
+export { envValue };
+
+const v = envValue;
 
 export function isPreviewMode() {
   // Preview mode skips sign-in and keeps data in the browser. Dev-only unless explicitly allowed.
@@ -13,13 +16,14 @@ export function appUrl(fallbackOrigin?: string) {
 }
 
 export type FeatureKey = 'supabase' | 'ai' | 'github' | 'vercel' | 'stripe' | 'media' | 'sessions' | 'x' | 'linkedin' | 'wordpress' | 'reddit' | 'google' | 'search' | 'youtube' | 'xsearch' | 'grounded' | 'scheduler' | 'meta';
-export type Feature = { ok: boolean; label: string; missing: string[]; note?: string };
+export type Feature = { ok: boolean; label: string; missing: string[]; note?: string; models?: ReturnType<typeof aiSummary> };
 
 function need(keys: string[]) { return keys.filter(k => !v(k)); }
 
 export function featureStatus(): Record<FeatureKey, Feature> & { preview: boolean } {
   const supa = need(['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY']);
-  const ai = need(['AI_API_KEY']);
+  const provider = aiProvider();
+  const ai = provider ? [] : ['AI_API_KEY'];
   const sessions = need(['SESSION_SECRET']);
   const gh = need(['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'SESSION_SECRET']);
   const vercelOAuth = need(['VERCEL_CLIENT_ID', 'VERCEL_CLIENT_SECRET', 'VERCEL_INTEGRATION_SLUG', 'SESSION_SECRET']);
@@ -29,7 +33,7 @@ export function featureStatus(): Record<FeatureKey, Feature> & { preview: boolea
   return {
     preview: isPreviewMode(),
     supabase: { ok: !supa.length, label: 'Accounts & sync', missing: supa },
-    ai: { ok: !ai.length, label: 'AI generation', missing: ai, note: `Model: ${v('AI_MODEL') || 'openai/gpt-4o-mini'} via ${v('AI_BASE_URL') || 'https://openrouter.ai/api/v1'}` },
+    ai: { ok: !ai.length, label: provider ? `AI generation (${provider.name})` : 'AI generation', missing: ai, models: aiSummary() ?? undefined, note: provider ? `${provider.chain[0]} via ${provider.base}` : undefined },
     sessions: { ok: !sessions.length, label: 'Secure connections', missing: sessions },
     github: { ok: !gh.length, label: 'GitHub push', missing: gh },
     vercel: { ok: !vercelOAuth.length || vercelToken, label: 'Vercel deploy', missing: vercelToken ? [] : vercelOAuth, note: vercelToken && vercelOAuth.length ? 'Using server VERCEL_TOKEN (single-owner mode).' : undefined },

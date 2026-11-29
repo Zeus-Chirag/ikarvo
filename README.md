@@ -27,6 +27,8 @@ Preview mode skips sign-in and stores data in localStorage. It only works under 
 |---|---|---|
 | Accounts + cloud data | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Run the migrations (below). Under Auth → URL config, add `{APP_URL}/auth/callback`. |
 | AI (apps, ad concepts, marketing) | `AI_API_KEY`, optionally `AI_BASE_URL` and `AI_MODEL` | Any OpenAI-compatible `/chat/completions` endpoint. OpenRouter is the default. |
+| AI via Inception Mercury (what the hosted app runs) | `INCEPTION_API_KEY`; optional `INCEPTION_BASE_URL`, `INCEPTION_DISPLAY_NAME` | Used automatically when `AI_API_KEY` is unset. Defaults to `https://api.inceptionlabs.ai/v1` and the chain `mercury-3 → mercury-2 → mercury-coder-small`. |
+| AI via Google AI Studio | `GEMINI_API_KEY`; optional `AI_MODEL` | Used when neither key above is set. Talks to Gemini's OpenAI-compatible endpoint and strips `google/` from model ids. |
 | Integration sessions | `SESSION_SECRET` (`openssl rand -hex 32`) | Encrypts GitHub/Vercel tokens (AES-256-GCM, httpOnly cookie). |
 | GitHub | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub → Settings → Developer settings → OAuth App. Callback: `{APP_URL}/api/github/callback`. Scope requested: `repo`. |
 | Vercel (multi-user) | `VERCEL_CLIENT_ID`, `VERCEL_CLIENT_SECRET`, `VERCEL_INTEGRATION_SLUG` | Create a Vercel Integration. Redirect URL: `{APP_URL}/api/vercel/callback`. |
@@ -98,6 +100,18 @@ Migrations create:
 ```bash
 npm run typecheck && npm run lint && npm run build
 ```
+
+**Smoke suite** (keyless, 33 assertions). Start a server, then point the suite at it:
+
+```bash
+ALLOW_PREVIEW_IN_PRODUCTION=1 npm start      # or: npm run dev
+npm run smoke                                # BASE_URL=... to test a deployment
+```
+
+It asserts pages render, `/api/status` leaks no secrets, the four plans and add-ons are exposed, the credit ledger is
+sane, video is gated on Free, unconfigured providers fail with a clean 503 (never 500), and bad input is rejected with
+400. It adapts: in preview mode it asserts the free-plan behaviour, and against a real deployment it asserts those
+routes refuse anonymous callers. Non-zero exit on any failure, so CI can gate on it.
 
 ## Layout
 
