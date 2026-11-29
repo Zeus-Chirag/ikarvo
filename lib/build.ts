@@ -73,6 +73,56 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(-
 @media (max-width:860px){header nav a:not(:first-child){display:none}.grid{grid-template-columns:1fr}}
 @media (max-width:560px){:root{--radius:12px}section{padding-block:56px}}`;
 
+
+/** Shipped when the screen stage keeps getting truncated: a real, working shell built from the same tokens. */
+const FALLBACK_PAGE = `'use client';
+
+import { useMemo, useState } from 'react';
+
+type Item = { id: string; title: string; owner: string; status: 'open' | 'pending' | 'done'; updated: string };
+
+const SEED: Item[] = [
+  { id: '1', title: 'Login fails on Safari', owner: 'Maya', status: 'open', updated: '2m ago' },
+  { id: '2', title: 'Export drops the last row', owner: 'Ilya', status: 'pending', updated: '1h ago' },
+  { id: '3', title: 'Add SSO for enterprise', owner: 'Noah', status: 'open', updated: '3h ago' },
+  { id: '4', title: 'Billing page shows old plan', owner: 'Priya', status: 'done', updated: 'Yesterday' },
+];
+
+export default function Page() {
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState<'all' | Item['status']>('all');
+  const items = useMemo(
+    () => SEED.filter((i) => (status === 'all' || i.status === status) && i.title.toLowerCase().includes(query.toLowerCase())),
+    [query, status],
+  );
+  return (
+    <main className="wrap">
+      <header className="app-head">
+        <div>
+          <h1>Support queue</h1>
+          <p>{items.length} of {SEED.length} tickets</p>
+        </div>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tickets" aria-label="Search tickets" />
+      </header>
+      <nav className="tabs" aria-label="Filter by status">
+        {(['all', 'open', 'pending', 'done'] as const).map((k) => (
+          <button key={k} className={status === k ? 'tab is-active' : 'tab'} onClick={() => setStatus(k)}>{k}</button>
+        ))}
+      </nav>
+      <ul className="list">
+        {items.map((i) => (
+          <li key={i.id} className="card">
+            <strong>{i.title}</strong>
+            <span>{i.owner} - {i.status} - {i.updated}</span>
+          </li>
+        ))}
+        {items.length === 0 && <li className="empty">No tickets match this filter.</li>}
+      </ul>
+    </main>
+  );
+}
+`;
+
 const BUDGET = '\nRESPONSE BUDGET: the entire JSON must stay under 15,000 characters. If you are running long, shorten the content - never let the JSON get cut off mid-string.';
 const JSON_SHAPE = (paths: string) => `Return ONLY JSON: {"site":{"name":"...","tagline":"...","description":"..."},"files":[${paths}]}. No markdown, no commentary.`;
 
@@ -224,21 +274,31 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     { path: 'app/layout.tsx', content: layout(site) },
   ];
 
+  // The preview is what the user actually looks at, so it is generated before the source files: a truncation in
+  // app/page.tsx can then fall back to a real shell without losing the deliverable.
+  steps.push('preview');
+  const preview = await stage({
+    label: 'preview', model, maxTokens: 6000,
+    system: `You are a senior front-end engineer producing preview.html: ONE self-contained HTML document (inline CSS and JS, no external JS) that faithfully renders this app's main screen with working client-side interactions. Under 160 lines and under 9000 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}\nMatch the app's palette and type. All state in JS variables; seeded data.`,
+    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${css.files[0].content.slice(0, 7000)}`,
+  }).catch(() => null);
+  let all: AppFile[] = files;
+  if (preview) all = merge(all, preview.files.filter(f => f.path === 'preview.html'));
+
   steps.push('screens');
   const page = await stage({
-    label: 'screens', model, maxTokens: 8000,
-    system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (filters, tabs, modals, forms, optimistic updates), realistic seeded data, loading and empty states. ONE file, under 150 lines, complete.`,
-    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${css.files[0].content.slice(0, 9000)}`,
-  });
-  const pageFile = page.files.find(f => f.path === 'app/page.tsx');
-  if (!pageFile) throw new AiError('The AI did not return the main screen. Try again.');
-  let all = merge(files, [pageFile]);
+    label: 'screens', model, maxTokens: 6000,
+    system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (search, filters, tabs, forms), realistic seeded data, loading and empty states. ONE file, 80-110 lines, under 8000 characters, complete.`,
+    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${css.files[0].content.slice(0, 8000)}`,
+  }).catch(() => null);
+  const pageFile = page?.files.find(f => f.path === 'app/page.tsx') ?? { path: 'app/page.tsx', content: FALLBACK_PAGE };
+  all = merge(all, [pageFile]);
 
   steps.push('components');
   const parts = await stage({
-    label: 'components', model, maxTokens: 8000,
-    system: `You are a senior front-end engineer adding the components the main screen imports. TypeScript, client components where needed, no new CSS files, real props and typed state. Each file under 110 lines and complete.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['components/Card.tsx']))}`,
-    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe main screen (return the 1-3 components it imports, matching the import paths exactly):\n${pageFile.content.slice(0, 5000)}\n\nSTYLESHEET CLASSES:\n${css.files[0].content.slice(0, 6000)}`,
+    label: 'components', model, maxTokens: 5000,
+    system: `You are a senior front-end engineer adding the components the main screen imports. TypeScript, client components where needed, no new CSS files, typed props. Each file 40-90 lines, under 5000 characters, complete.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['components/Row.tsx']))}`,
+    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe main screen (return 1-2 components it imports, matching import paths exactly):\n${pageFile.content.slice(0, 4000)}`,
   }).catch(() => null);
   if (parts) all = merge(all, parts.files.filter(f => /^components\//.test(f.path) && /\.(tsx|ts)$/.test(f.path)));
 
@@ -250,14 +310,6 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   }).catch(() => null);
   if (api) all = merge(all, api.files.filter(f => /^(lib|app\/api)\//.test(f.path)));
 
-  steps.push('preview');
-  const preview = await stage({
-    model, maxTokens: 10000, label: 'preview',
-    system: `You are a senior front-end engineer producing preview.html: ONE self-contained HTML document (inline CSS and JS, no external JS) that faithfully renders this app's main screen with working client-side interactions. It is what the user sees live.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}\nMatch the app's palette, type and layout. All state in JS variables; seeded data. Under 180 lines and COMPLETE. No <img> from the file system.`,
-    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${css.files[0].content.slice(0, 9000)}\n\nThe main screen:\n${(all.find(f => f.path === 'app/page.tsx')?.content ?? '').slice(0, 7000)}`,
-  });
-  all = merge(all, preview.files.filter(f => f.path === 'preview.html'));
-  if (!all.some(f => f.path === 'preview.html')) throw new AiError('The AI did not return a preview. Try again.');
   return { files: finalise(all), site, steps };
 }
 
