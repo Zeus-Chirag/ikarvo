@@ -301,8 +301,9 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     },
   }).catch(() => ({ files: [] as AppFile[], site: undefined }));
   const site = siteFrom(css.site, prompt);
+  const appCss = css.files.find(f => f.path === 'app/globals.css')?.content ?? FALLBACK_CSS;
   const files: AppFile[] = [
-    ...(css.files.length ? css.files : [{ path: 'app/globals.css', content: FALLBACK_CSS }]),
+    ...(css.files.length ? css.files : [{ path: 'app/globals.css', content: appCss }]),
     { path: 'package.json', content: pkg(site.name) },
     { path: 'tsconfig.json', content: TSCONFIG },
     { path: 'next.config.mjs', content: `/** @type {import('next').NextConfig} */\nconst nextConfig = { reactStrictMode: true };\nexport default nextConfig;\n` },
@@ -315,7 +316,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   const preview = await stage({
     label: 'preview', model, maxTokens: 6000,
     system: `You are a senior front-end engineer producing preview.html: the main screen of an app, as a plain HTML document. The project's stylesheet is inlined into it automatically for you - do NOT paste the stylesheet, do NOT add a <link>. Use the SAME class names it defines, add a small <style> block (under 40 lines) for anything the stylesheet lacks, and a <script> at the end for working interactions (filters, tabs, modals, forms) with seeded data. Under 140 lines and under 7500 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
-    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${css.files[0].content.slice(0, 7000)}`,
+    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${appCss.slice(0, 7000)}`,
     check: f => {
       const html = f.find(x => x.path === 'preview.html')?.content ?? '';
       if (html.length < 1500) return `preview.html was only ${html.length} characters; it needs the full screen markup`;
@@ -330,7 +331,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   const page = await stage({
     label: 'screens', model, maxTokens: 6000,
     system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (search, filters, tabs, forms), realistic seeded data, loading and empty states. ONE file, 80-110 lines, under 8000 characters, complete.`,
-    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${css.files[0].content.slice(0, 8000)}`,
+    user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${appCss.slice(0, 8000)}`,
     check: f => {
       const page = f.find(x => x.path === 'app/page.tsx')?.content ?? '';
       if (page.length < 800 || !/export default/.test(page)) return 'app/page.tsx was a stub; it needs the real screen component';
