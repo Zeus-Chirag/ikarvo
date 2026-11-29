@@ -39,7 +39,8 @@ export async function chat(opts: { system: string; user: string; temperature?: n
     if (!res.ok) throw new AiError(res.status === 401 || res.status === 403 ? 'AI is temporarily unavailable. We are on it, please try again later.' : `The AI could not complete this request (${res.status}). ${err?.message ? String(err.message).slice(0, 160) : ''}`.trim(), res.status === 400 ? 400 : 502);
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || !content.trim()) { last = new AiError('The AI returned an empty response. Please try again.'); continue; }
-    return { content: content.trim(), model };
+    // finish_reason === 'length' means the provider cut the answer off: callers can retry with a smaller ask.
+    return { content: content.trim(), model, finish: String(data?.choices?.[0]?.finish_reason ?? '') };
   }
   throw last ?? new AiError('The AI service is busy right now. Please try again in a minute.', 503);
 }

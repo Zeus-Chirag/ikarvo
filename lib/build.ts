@@ -76,21 +76,21 @@ function siteFrom(raw: unknown, fallback: string): Site {
   };
 }
 
-/** One JSON stage, retried once: a truncated or malformed answer should not kill a build the user paid for. */
-async function stage(opts: { system: string; user: string; maxTokens: number; model?: string; retryNote?: string }): Promise<{ site?: Partial<Site>; files: AppFile[] }> {
-  let last: unknown;
+/** One JSON stage, retried once. A truncated answer is retried SHORTER, not identically - the provider cut it off. */
+async function stage(opts: { label: string; system: string; user: string; maxTokens: number; model?: string }): Promise<{ site?: Partial<Site>; files: AppFile[] }> {
+  let last: unknown; let prevFinish = '';
   for (let attempt = 0; attempt < 2; attempt++) {
-    const { content } = await chat({
-      system: opts.system + (attempt && opts.retryNote ? `\n\n${opts.retryNote}` : ''),
-      user: opts.user, maxTokens: opts.maxTokens, temperature: attempt ? 0.15 : 0.4, json: true, model: opts.model,
-    });
+    const note = attempt
+      ? `\n\nIMPORTANT: your previous answer was ${prevFinish === 'length' ? 'cut off by the length limit' : 'malformed'}. Return a SMALLER, complete result now: fewer files, shorter content, and make sure the JSON closes properly.`
+      : '';
+    const { content, finish } = await chat({ system: opts.system + note, user: opts.user, maxTokens: opts.maxTokens, temperature: attempt ? 0.15 : 0.4, json: true, model: opts.model });
+    prevFinish = finish;
     try { const parsed = parseJson<{ site?: Partial<Site>; files: AppFile[] }>(content); return { site: parsed.site, files: filesFrom(parsed.files) }; }
     catch (e) { last = e; }
   }
-  throw last instanceof AiError ? last : new AiError('The AI response was not valid JSON. Try again.');
+  const msg = last instanceof Error ? last.message : String(last);
+  throw new AiError(`The ${opts.label} step came back incomplete (${msg}). Try again.`);
 }
-
-const RETRY = 'Your previous answer was cut off or malformed. Return a SMALLER, complete result: fewer files, shorter content, and make sure the JSON closes properly.';
 
 /* ---------------------------------------------------------------- site ---------------------------------------------------------------- */
 
@@ -98,8 +98,8 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   const steps: string[] = ['design'];
   // Stage 1: the stylesheet IS the design. Generating it alone keeps all the attention on type, rhythm and colour.
   const css = await stage({
-    model, maxTokens: 9000, retryNote: RETRY,
-    system: `You are a senior product designer writing the production stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the complete stylesheet: reset, :root tokens, typography, layout shell, nav, hero, sections, cards, buttons, pricing, testimonial, FAQ, footer, forms, utilities, three breakpoints, reduced-motion. 400-700 lines. Every component below is styled here; later stages only add class names you define.`,
+    model, maxTokens: 9000, label: 'design',
+    system: `You are a senior product designer writing the production stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the complete stylesheet: reset, :root tokens, typography, layout shell, nav, hero, sections, cards, buttons, pricing, testimonial, FAQ, footer, forms, utilities, three breakpoints, reduced-motion. 300-450 lines and it MUST be complete - write fewer states rather than truncating a rule. Every component below is styled here; later stages only add class names you define.`,
     user: `Brand/site brief: ${prompt}\nChoose the font pairing that fits the brand and include its Google Fonts URL in the "site" object ("fonts").`,
   });
   const site = siteFrom(css.site, prompt);
@@ -108,8 +108,8 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   // Stage 2: index.html consumes those classes; it must not invent new ones.
   steps.push('hero');
   const home = await stage({
-    model, maxTokens: 11000, retryNote: RETRY,
-    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names; add no new CSS except a tiny <style> block for one-off spacing.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nmain.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
+    model, maxTokens: 11000, label: 'hero',
+    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names; add no new CSS except a tiny <style> block for one-off spacing.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 220 lines, complete document. main.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
   });
   files = merge(files, home.files);
@@ -120,9 +120,9 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   const header = (index.match(/<header[\s\S]*?<\/header>/i)?.[0] ?? '').slice(0, 2600);
   const footer = (index.match(/<footer[\s\S]*?<\/footer>/i)?.[0] ?? '').slice(0, 2600);
   const extra = await stage({
-    model, maxTokens: 11000, retryNote: RETRY,
+    model, maxTokens: 11000, label: 'pages',
     system: `You are a senior front-end engineer adding pages to an EXISTING static site. Reuse the stylesheet classes and the exact header/footer markup given to you; only the <main> content changes. Every page: full <!doctype html>, SEO <title> and meta description, relative links to styles.css and main.js.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['features.html', 'pricing.html', 'about.html']))}`,
-    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\nReturn 2-3 pages that fit this brief (e.g. features.html, pricing.html, about.html, contact.html).\n\nHEADER (copy verbatim, set aria-current on the active link):\n${header}\n\nFOOTER (copy verbatim):\n${footer}\n\nSTYLESHEET CLASSES:\n${files[0].content.slice(0, 9000)}`,
+    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\nReturn exactly 2 pages that fit this brief, each under 160 lines (e.g. features.html, pricing.html, about.html, contact.html).\n\nHEADER (copy verbatim, set aria-current on the active link):\n${header}\n\nFOOTER (copy verbatim):\n${footer}\n\nSTYLESHEET CLASSES:\n${files[0].content.slice(0, 9000)}`,
   }).catch(() => ({ files: [] as AppFile[] })); // Extra pages are a bonus: never lose the build over them
   files = merge(files, extra.files);
 
@@ -130,8 +130,8 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('polish');
   const issues = audit(kindOf(files), files);
   const polished = await stage({
-    model, maxTokens: 9000, retryNote: RETRY,
-    system: `You are a senior design engineer doing a final polish pass on a finished site. Return the COMPLETE improved styles.css - do not truncate it. Raise quality without changing class names or markup.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nSpecifically: tighten the type scale and spacing rhythm, deepen the palette contrast, add the hover/focus/active states, make sure nothing overflows at 390px.`,
+    model, maxTokens: 9000, label: 'polish',
+    system: `You are a senior design engineer doing a final polish pass on a finished site. Return the COMPLETE improved styles.css, under 450 lines, never truncated. Raise quality without changing class names or markup.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nSpecifically: tighten the type scale and spacing rhythm, deepen the palette contrast, add the hover/focus/active states, make sure nothing overflows at 390px.`,
     user: `Site: ${site.name}\nBrief: ${prompt}\nKnown issues to fix: ${issues.length ? issues.join('; ') : 'none - focus on polish'}\n\nCURRENT styles.css:\n${files[0].content}`,
   }).catch(() => null);
   if (polished?.files[0]?.path === 'styles.css') files = merge(files, polished.files);
@@ -178,8 +178,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   const steps: string[] = ['design'];
   const css = await stage({
-    model, maxTokens: 9000, retryNote: RETRY,
-    system: `You are a senior product designer writing app/globals.css for a Next.js 15 App Router product.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/globals.css']))}\nThis is an APPLICATION, not a marketing site: include app shell, sidebar or topbar, cards, tables, badges, buttons, inputs, empty states, toasts, modal. Dark surfaces allowed; keep tokens identical in name.`,
+    model, maxTokens: 9000, label: 'design',
+    system: `You are a senior product designer writing app/globals.css for a Next.js 15 App Router product.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/globals.css']))}\nThis is an APPLICATION, not a marketing site: include app shell, sidebar or topbar, cards, tables, badges, buttons, inputs, empty states, toasts, modal. Dark surfaces allowed; keep tokens identical in name. 300-450 lines and COMPLETE.`,
     user: `App brief: ${prompt}`,
   });
   const site = siteFrom(css.site, prompt);
@@ -193,8 +193,8 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
 
   steps.push('screens');
   const ui = await stage({
-    model, maxTokens: 12000, retryNote: RETRY,
-    system: `You are a senior front-end engineer building a Next.js 15 App Router UI against an EXISTING globals.css. Import it nowhere (layout does). Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx', 'components/Dashboard.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (filters, tabs, modals, forms, optimistic updates), realistic seeded data, loading and empty states. 1-5 files total, main screen in app/page.tsx.`,
+    model, maxTokens: 12000, label: 'screens',
+    system: `You are a senior front-end engineer building a Next.js 15 App Router UI against an EXISTING globals.css. Import it nowhere (layout does). Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx', 'components/Dashboard.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (filters, tabs, modals, forms, optimistic updates), realistic seeded data, loading and empty states. 1-4 files total, main screen in app/page.tsx under 220 lines, every file complete.`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${css.files[0].content.slice(0, 13000)}`,
   });
   const uiFiles = ui.files.filter(f => /\.(tsx|ts|css)$/.test(f.path) && f.path !== 'app/globals.css');
@@ -203,7 +203,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
 
   steps.push('data');
   const api = await stage({
-    model, maxTokens: 8000, retryNote: RETRY,
+    model, maxTokens: 8000, label: 'data',
     system: `You are a senior Next.js engineer adding the server side of the app. Plain TypeScript, no database packages: persist to a JSON file in .data/ with an in-memory cache and typed helpers in lib/store.ts.\n${JSON_SHAPE(fileSpec(['lib/store.ts', 'app/api/items/route.ts']))}\nRules: one Route Handler per noun with GET/POST (and PUT/DELETE where the UI needs them), zod-free manual validation, proper status codes, no secrets. The client UI already calls these; keep the shapes simple.`,
     user: `App: ${site.name}\nBrief: ${prompt}\nExisting client files: ${uiFiles.map(f => f.path).join(', ')}\n\nReturn the store plus at least one API route that the screen can actually use.`,
   }).catch(() => null);
@@ -211,8 +211,8 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
 
   steps.push('preview');
   const preview = await stage({
-    model, maxTokens: 10000, retryNote: RETRY,
-    system: `You are a senior front-end engineer producing preview.html: ONE self-contained HTML document (inline CSS and JS, no external JS) that faithfully renders this app's main screen with working client-side interactions. It is what the user sees live.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}\nMatch the app's palette, type and layout. All state in JS variables; seeded data. No <img> from the file system.`,
+    model, maxTokens: 10000, label: 'preview',
+    system: `You are a senior front-end engineer producing preview.html: ONE self-contained HTML document (inline CSS and JS, no external JS) that faithfully renders this app's main screen with working client-side interactions. It is what the user sees live.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}\nMatch the app's palette, type and layout. All state in JS variables; seeded data. Under 250 lines and COMPLETE. No <img> from the file system.`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${css.files[0].content.slice(0, 9000)}\n\nThe main screen:\n${(all.find(f => f.path === 'app/page.tsx')?.content ?? '').slice(0, 7000)}`,
   });
   all = merge(all, preview.files.filter(f => f.path === 'preview.html'));
@@ -224,7 +224,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
 
 async function buildMobile(prompt: string, model?: string): Promise<BuildResult> {
   const r = await stage({
-    model, maxTokens: 12000, retryNote: RETRY,
+    model, maxTokens: 12000, label: 'build',
     system: `You are a senior React Native engineer and mobile designer. Produce an Expo (SDK 52) app.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['package.json', 'app.json', 'App.js']))}\nRules: App.js holds the WHOLE UI with a default export and imports ONLY from "react", "react-native" and "expo-status-bar" (it is previewed through react-native-web). package.json: expo, react, react-native, expo-status-bar, "main": "node_modules/expo/AppEntry.js". Use StyleSheet.create, SafeAreaView, ScrollView/FlatList, Pressable, TextInput; design for 390x844 with a bottom tab bar and touch targets >= 44px. Realistic seeded data, working local state.`,
     user: prompt,
   });
