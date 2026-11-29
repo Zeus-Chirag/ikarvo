@@ -15,6 +15,24 @@ export const CREDIT_COSTS: Record<string, { cost: number; label: string }> = {
 };
 const DEFAULT = 2;
 export const costOf = (action: string) => CREDIT_COSTS[action]?.cost ?? DEFAULT;
+
+/**
+ * Comped accounts have no credit ceiling. Kept out of the database on purpose: `profiles` has no column for it
+ * (that would need DDL), and an entitlement must not be writable by the user it applies to — `settings` rows are.
+ *   UNLIMITED_USER_IDS=uuid,uuid       or  all
+ *   UNLIMITED_EMAILS=a@b.com,c@d.com   or  all
+ * Usage is still recorded in the ledger, so real provider spend stays visible.
+ */
+const list = (key: string) => envValue(key).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+export function isUnlimited(actor: Pick<Actor, 'id' | 'email'>): boolean {
+  const ids = list('UNLIMITED_USER_IDS'), mails = list('UNLIMITED_EMAILS');
+  if (ids.includes('all') || mails.includes('all')) return true;
+  if (ids.includes(actor.id.toLowerCase())) return true;
+  return !!actor.email && mails.includes(actor.email.toLowerCase());
+}
+/** High enough that no month of real use reaches it: usage is recorded without ever blocking. */
+const NO_CEILING = 1_000_000_000;
+
 /** Monthly pool = plan credits + the included video renders (reserved at VIDEO_CREDITS each). */
 export function allowanceFor(plan: string) { const t = tierOf(plan); return Number(envValue(`CREDITS_${t.id.toUpperCase()}_MONTHLY`) || t.credits) + t.videos * VIDEO_CREDITS; }
 /** Video renders need a plan with included videos (Pro/Agency); Free and Starter get video through add-on packs. */
@@ -32,7 +50,7 @@ async function plan(actor: Actor) { if (!actor.supabase) return envValue('PREVIE
 
 /** Atomically spend credits. Returns null when allowed, or an error message. */
 export async function spend(actor: Actor, action: string): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
-  const cost = costOf(action); const p = await plan(actor); const allowance = allowanceFor(p);
+  const cost = costOf(action); const p = await plan(actor); const allowance = isUnlimited(actor) ? NO_CEILING : allowanceFor(p);
   if (VIDEO_ACTIONS.includes(action) && !videoAllowed(p)) return { ok: false, status: 402, message: `Video rendering is included on Pro and Agency (or with a video pack). Your ${tierOf(p).name} plan covers every text and research agent. See /pricing.` };
   if (!actor.supabase) {
     const since = monthStart().toISOString(); const used = mem().filter(e => e.at >= since).reduce((a, e) => a + e.cost, 0);
@@ -52,11 +70,12 @@ export async function refund(actor: Actor, action: string) {
   await actor.supabase.rpc('refund_credits', { p_action: action, p_cost: cost });
 }
 export async function usage(actor: Actor) {
-  const p = await plan(actor); const allowance = allowanceFor(p); const since = monthStart().toISOString();
+  const p = await plan(actor); const unlimited = isUnlimited(actor); const allowance = allowanceFor(p); const since = monthStart().toISOString();
   let events: Ev[];
   if (!actor.supabase) events = mem().filter(e => e.at >= since);
   else { const { data, error } = await actor.supabase.from('credit_events').select('action,cost,created_at').gte('created_at', since).order('created_at', { ascending: false }).limit(500);
     if (error) throw new Error(`${error.message}. Run the credits migration.`); events = (data ?? []).map(r => ({ action: r.action as string, cost: r.cost as number, at: r.created_at as string })); }
   const used = events.reduce((a, e) => a + e.cost, 0);
-  return { plan: p, allowance, used, remaining: Math.max(0, allowance - used), resetsAt: nextReset().toISOString(), events: events.slice(0, 50), costs: CREDIT_COSTS, ledger: actor.supabase ? 'supabase' : 'memory' };
+  // Unlimited accounts report `unlimited` and no ceiling; `used` stays real so spend is still visible.
+  return { plan: p, unlimited, allowance: unlimited ? null : allowance, used, remaining: unlimited ? null : Math.max(0, allowance - used), resetsAt: nextReset().toISOString(), events: events.slice(0, 50), costs: CREDIT_COSTS, ledger: actor.supabase ? 'supabase' : 'memory' };
 }
