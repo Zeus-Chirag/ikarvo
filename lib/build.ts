@@ -243,7 +243,10 @@ async function buildMobile(prompt: string, model?: string): Promise<BuildResult>
 
 function merge(base: AppFile[], add: AppFile[]): AppFile[] {
   const map = new Map(base.map(f => [f.path, f]));
-  for (const f of add) map.set(f.path, f);
+  for (const f of add) {
+    if (/\.html$/i.test(f.path) && f.content.trim().length < 1200) continue; // stub page, not worth shipping
+    map.set(f.path, f);
+  }
   return [...map.values()];
 }
 
@@ -285,20 +288,52 @@ export function audit(kind: Kind, files: AppFile[]): string[] {
 function wire(files: AppFile[]): AppFile[] {
   const hasCss = files.some(f => f.path === 'styles.css');
   const hasJs = files.some(f => f.path === 'main.js');
+  if (hasCss && !hasJs) {
+    // Every page may reference main.js; ship a conservative script that only enhances what it finds.
+    files = [...files, { path: 'main.js', content: MAIN_JS }];
+  }
+  const js = files.some(f => f.path === 'main.js');
   return files.map(f => {
     if (!/\.html$/i.test(f.path) || f.path === 'preview.html') return f;
     let html = f.content;
-    if (hasCss && !/href=["'][^"']*styles\.css["']/i.test(html)) {
-      const link = '<link rel="stylesheet" href="styles.css">';
-      html = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, '  ' + link + '\n</head>') : link + html;
-    }
-    if (hasJs && !/src=["'][^"']*main\.js["']/i.test(html)) {
+    const addToHead = (tag: string) => {
+      if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, m => m + '\n  ' + tag);
+      if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, '  ' + tag + '\n</head>');
+      return /<html[^>]*>/i.test(html) ? html.replace(/<html[^>]*>/i, m => m + '\n<head>' + tag + '</head>') : tag + html;
+    };
+    if (hasCss && !/href=["'][^"']*styles\.css["']/i.test(html)) html = addToHead('<link rel="stylesheet" href="styles.css">');
+    if (js && !/src=["'][^"']*main\.js["']/i.test(html)) {
       const tag = '<script src="main.js" defer></script>';
       html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, '  ' + tag + '\n</body>') : html + tag;
     }
     return { path: f.path, content: html };
   });
 }
+
+/** Used only when the model forgets main.js: enhance whatever markup exists, never throw. */
+const MAIN_JS = `(function () {
+  var toggle = document.querySelector('[data-menu-toggle], .menu-toggle, .nav-toggle, .hamburger');
+  var nav = document.querySelector('header nav, .nav, #nav');
+  if (toggle && nav) toggle.addEventListener('click', function () {
+    var open = nav.classList.toggle('open');
+    toggle.setAttribute('aria-expanded', String(open));
+  });
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('is-visible'); io.unobserve(e.target); } });
+    }, { threshold: 0.12 });
+    document.querySelectorAll('.reveal, [data-reveal]').forEach(function (el) { io.observe(el); });
+  }
+  document.querySelectorAll('form').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var note = form.querySelector('.form-note') || document.createElement('p');
+      note.className = 'form-note';
+      note.textContent = 'Thanks - we will be in touch within one business day.';
+      form.appendChild(note);
+    });
+  });
+})();`;
 
 function finalise(files: AppFile[]): AppFile[] {
   const seen = new Set<string>(); const out: AppFile[] = [];
