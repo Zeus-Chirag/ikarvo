@@ -157,16 +157,26 @@ function siteFrom(raw: unknown, fallback: string): Site {
 }
 
 /** One JSON stage, retried once. A truncated answer is retried SHORTER, not identically - the provider cut it off. */
-async function stage(opts: { label: string; system: string; user: string; maxTokens: number; model?: string }): Promise<{ site?: Partial<Site>; files: AppFile[] }> {
-  let last: unknown; let prevFinish = ''; let prevLen = 0;
+type StageOpts = {
+  label: string; system: string; user: string; maxTokens: number; model?: string;
+  /** Flags a stage that parsed fine but produced something too thin to ship, so it gets one better attempt. */
+  check?: (files: AppFile[], site?: Partial<Site>) => string | null;
+};
+async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: AppFile[] }> {
+  let last: unknown; let prevFinish = ''; let prevLen = 0; let complaint = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     const note = attempt
-      ? `\n\nIMPORTANT: your previous answer was ${prevFinish === 'length' ? 'cut off by the length limit' : 'malformed'}. Return a SMALLER, complete result now: fewer files, shorter content, and make sure the JSON closes properly.`
+      ? `\n\nIMPORTANT: your previous answer was ${complaint ? `rejected because ${complaint}` : prevFinish === 'length' ? 'cut off by the length limit' : 'malformed'}. Return a ${complaint ? 'FULLER, complete' : 'SMALLER, complete'} result now: ${complaint ? 'include every part asked for and keep it under the character budget' : 'fewer files, shorter content, and make sure the JSON closes properly'}.`
       : '';
     const { content, finish } = await chat({ system: opts.system + BUDGET + note, user: opts.user, maxTokens: opts.maxTokens, temperature: attempt ? 0.15 : 0.4, json: true, model: opts.model });
-    prevFinish = finish; prevLen = content.length;
-    try { const parsed = parseJson<{ site?: Partial<Site>; files: AppFile[] }>(content); return { site: parsed.site, files: filesFrom(parsed.files) }; }
-    catch (e) { last = e; }
+    prevFinish = finish; prevLen = content.length; complaint = '';
+    try {
+      const parsed = parseJson<{ site?: Partial<Site>; files: AppFile[] }>(content);
+      const files = filesFrom(parsed.files);
+      const issue = opts.check?.(files, parsed.site) ?? null;
+      if (issue) { complaint = issue; last = new Error(issue); continue; }
+      return { site: parsed.site, files };
+    } catch (e) { last = e as Error; }
   }
   const msg = last instanceof Error ? last.message : String(last);
   throw new AiError(`The ${opts.label} step came back incomplete (${msg}; ${prevLen} chars, finish=${prevFinish || 'unknown'}). Try again.`);
@@ -181,6 +191,12 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
     model, maxTokens: 9000, label: 'design',
     system: `You are a senior product designer writing the production stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the complete stylesheet: reset, :root tokens, typography, layout shell, nav, hero, sections, cards, buttons, pricing, testimonial, FAQ, footer, forms, utilities, three breakpoints, reduced-motion. 180-260 lines and it MUST be complete - write fewer states rather than truncating a rule. Every component below is styled here; later stages only add class names you define.`,
     user: `Brand/site brief: ${prompt}\nChoose the font pairing that fits the brand and include its Google Fonts URL in the "site" object ("fonts").`,
+    check: (f, site) => {
+      const css = f.find(x => x.path === 'styles.css')?.content ?? '';
+      if (css.length < 5000) return `the stylesheet was only ${css.length} characters; it needs the full design system (reset, tokens, type scale, nav, hero, sections, cards, buttons, forms, footer, breakpoints)`;
+      if (!/--/.test(css) || !site?.fonts) return 'the stylesheet had no design tokens or no fonts URL';
+      return null;
+    },
   }).catch(() => ({ files: [] as AppFile[], site: undefined }));
   const site = siteFrom(css.site, prompt);
   let files = css.files.length ? css.files : [{ path: 'styles.css', content: FALLBACK_CSS }];
@@ -281,6 +297,12 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     label: 'preview', model, maxTokens: 6000,
     system: `You are a senior front-end engineer producing preview.html: the main screen of an app, as a plain HTML document. The project's stylesheet is inlined into it automatically for you - do NOT paste the stylesheet, do NOT add a <link>. Use the SAME class names it defines, add a small <style> block (under 40 lines) for anything the stylesheet lacks, and a <script> at the end for working interactions (filters, tabs, modals, forms) with seeded data. Under 140 lines and under 7500 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${css.files[0].content.slice(0, 7000)}`,
+    check: f => {
+      const html = f.find(x => x.path === 'preview.html')?.content ?? '';
+      if (html.length < 1500) return `preview.html was only ${html.length} characters; it needs the full screen markup`;
+      if ((html.match(/<button|<li|<input|<section|<div/gi) ?? []).length < 8) return 'preview.html had too little markup for a real screen';
+      return null;
+    },
   }).catch(() => null);
   let all: AppFile[] = files;
   if (preview) all = merge(all, preview.files.filter(f => f.path === 'preview.html'));
@@ -290,6 +312,11 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     label: 'screens', model, maxTokens: 6000,
     system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (search, filters, tabs, forms), realistic seeded data, loading and empty states. ONE file, 80-110 lines, under 8000 characters, complete.`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${css.files[0].content.slice(0, 8000)}`,
+    check: f => {
+      const page = f.find(x => x.path === 'app/page.tsx')?.content ?? '';
+      if (page.length < 800 || !/export default/.test(page)) return 'app/page.tsx was a stub; it needs the real screen component';
+      return null;
+    },
   }).catch(() => null);
   const pageFile = page?.files.find(f => f.path === 'app/page.tsx' && f.content.trim().length > 600) ?? { path: 'app/page.tsx', content: FALLBACK_PAGE };
   all = merge(all, [pageFile]);
