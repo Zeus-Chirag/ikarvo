@@ -44,6 +44,36 @@ const STANDARD = `DESIGN STANDARD (non-negotiable, this is what separates a prem
 - Forbidden overall: centred-everything page, identical repeated sections, system-font-only typography,
   unstyled default buttons, wall of text with no visual hierarchy.`;
 
+
+/** Shipped only if the design stage fails twice: a compact but real token-based system, so the build is never unstyled. */
+const FALLBACK_CSS = `:root{--bg:#fbfaf8;--surface:#fff;--surface-2:#f4f2ee;--text:#15171b;--muted:#5d6572;--line:#e4e0d8;--accent:#1f6f5c;--accent-ink:#fff;--radius:14px;--shadow-1:0 1px 2px rgba(16,20,28,.06);--shadow-2:0 18px 40px -20px rgba(16,20,28,.28);--step--1:.875rem;--step-0:1rem;--step-1:clamp(1.25rem,2vw,1.5rem);--step-2:clamp(1.6rem,3vw,2.1rem);--step-3:clamp(2rem,4vw,3rem);--step-4:clamp(2.4rem,5.5vw,4.2rem);--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;--space-12:48px;--wrap:min(1200px,calc(100% - 2 * clamp(20px,5vw,48px)))}
+*,*::before,*::after{box-sizing:border-box}*{margin:0}html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}body{background:var(--bg);color:var(--text);font:var(--step-0)/1.65 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+h1,h2,h3{line-height:1.1;letter-spacing:-.025em;text-wrap:balance}h1{font-size:var(--step-4)}h2{font-size:var(--step-3)}p{max-width:68ch;color:var(--muted)}
+img,svg{display:block;max-width:100%}a{color:inherit;text-decoration:none}ul{list-style:none;padding:0}
+.wrap,.container{width:var(--wrap);margin-inline:auto}
+header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+header nav{display:flex;align-items:center;gap:var(--space-6);padding-block:var(--space-4)}
+header nav a:first-child{font-weight:600;letter-spacing:-.01em;margin-right:auto}
+header nav a:not(:first-child){font-size:var(--step--1);color:var(--muted);transition:color .18s cubic-bezier(.2,.7,.2,1)}
+header nav a:hover{color:var(--text)}
+section{padding-block:clamp(64px,8vw,112px)}
+.hero{padding-block:clamp(88px,11vw,160px)}
+.hero p{font-size:var(--step-1);max-width:56ch;margin-top:var(--space-4)}
+.btn{display:inline-flex;align-items:center;gap:var(--space-2);min-height:44px;padding:0 var(--space-6);border-radius:999px;font-weight:600;font-size:var(--step--1);border:1px solid var(--line);background:var(--surface);transition:transform .18s cubic-bezier(.2,.7,.2,1),box-shadow .18s}
+.btn:hover{transform:translateY(-2px);box-shadow:var(--shadow-1)}
+.btn.primary,.btn--primary{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.grid{display:grid;gap:var(--space-6);grid-template-columns:repeat(3,1fr)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:var(--space-6);box-shadow:var(--shadow-1)}
+.card:hover{box-shadow:var(--shadow-2)}
+footer{border-top:1px solid var(--line);padding-block:var(--space-12);font-size:var(--step--1);color:var(--muted)}
+input,textarea,select{font:inherit;color:inherit;width:100%;padding:var(--space-3) var(--space-4);border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}html{scroll-behavior:auto}}
+@media (max-width:1024px){.grid{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:860px){header nav a:not(:first-child){display:none}.grid{grid-template-columns:1fr}}
+@media (max-width:560px){:root{--radius:12px}section{padding-block:56px}}`;
+
+const BUDGET = '\nRESPONSE BUDGET: the entire JSON must stay under 15,000 characters. If you are running long, shorten the content - never let the JSON get cut off mid-string.';
 const JSON_SHAPE = (paths: string) => `Return ONLY JSON: {"site":{"name":"...","tagline":"...","description":"..."},"files":[${paths}]}. No markdown, no commentary.`;
 
 const fileSpec = (paths: string[]) => paths.map(p => `{"path":"${p}","content":"..."}`).join(',');
@@ -83,7 +113,7 @@ async function stage(opts: { label: string; system: string; user: string; maxTok
     const note = attempt
       ? `\n\nIMPORTANT: your previous answer was ${prevFinish === 'length' ? 'cut off by the length limit' : 'malformed'}. Return a SMALLER, complete result now: fewer files, shorter content, and make sure the JSON closes properly.`
       : '';
-    const { content, finish } = await chat({ system: opts.system + note, user: opts.user, maxTokens: opts.maxTokens, temperature: attempt ? 0.15 : 0.4, json: true, model: opts.model });
+    const { content, finish } = await chat({ system: opts.system + BUDGET + note, user: opts.user, maxTokens: opts.maxTokens, temperature: attempt ? 0.15 : 0.4, json: true, model: opts.model });
     prevFinish = finish; prevLen = content.length;
     try { const parsed = parseJson<{ site?: Partial<Site>; files: AppFile[] }>(content); return { site: parsed.site, files: filesFrom(parsed.files) }; }
     catch (e) { last = e; }
@@ -99,17 +129,17 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   // Stage 1: the stylesheet IS the design. Generating it alone keeps all the attention on type, rhythm and colour.
   const css = await stage({
     model, maxTokens: 9000, label: 'design',
-    system: `You are a senior product designer writing the production stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the complete stylesheet: reset, :root tokens, typography, layout shell, nav, hero, sections, cards, buttons, pricing, testimonial, FAQ, footer, forms, utilities, three breakpoints, reduced-motion. 300-450 lines and it MUST be complete - write fewer states rather than truncating a rule. Every component below is styled here; later stages only add class names you define.`,
+    system: `You are a senior product designer writing the production stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the complete stylesheet: reset, :root tokens, typography, layout shell, nav, hero, sections, cards, buttons, pricing, testimonial, FAQ, footer, forms, utilities, three breakpoints, reduced-motion. 180-260 lines and it MUST be complete - write fewer states rather than truncating a rule. Every component below is styled here; later stages only add class names you define.`,
     user: `Brand/site brief: ${prompt}\nChoose the font pairing that fits the brand and include its Google Fonts URL in the "site" object ("fonts").`,
-  });
+  }).catch(() => ({ files: [] as AppFile[], site: undefined }));
   const site = siteFrom(css.site, prompt);
-  let files = css.files;
+  let files = css.files.length ? css.files : [{ path: 'styles.css', content: FALLBACK_CSS }];
 
   // Stage 2: index.html consumes those classes; it must not invent new ones.
   steps.push('hero');
   const home = await stage({
     model, maxTokens: 11000, label: 'hero',
-    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 220 lines, complete document. main.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
+    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 150 lines, complete document. main.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
   });
   files = merge(files, home.files);
@@ -122,19 +152,22 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   const extra = await stage({
     model, maxTokens: 11000, label: 'pages',
     system: `You are a senior front-end engineer adding pages to an EXISTING static site. Reuse the stylesheet classes and the exact header/footer markup given to you; only the <main> content changes. Every page: full <!doctype html>, SEO <title> and meta description, relative links to styles.css and main.js.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['features.html', 'pricing.html', 'about.html']))}`,
-    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\nReturn exactly 2 pages that fit this brief, each under 160 lines (e.g. features.html, pricing.html, about.html, contact.html).\n\nHEADER (copy verbatim, set aria-current on the active link):\n${header}\n\nFOOTER (copy verbatim):\n${footer}\n\nSTYLESHEET CLASSES:\n${files[0].content.slice(0, 9000)}`,
+    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\nReturn exactly 2 pages that fit this brief, each under 110 lines (e.g. features.html, pricing.html, about.html, contact.html).\n\nHEADER (copy verbatim, set aria-current on the active link):\n${header}\n\nFOOTER (copy verbatim):\n${footer}\n\nSTYLESHEET CLASSES:\n${files[0].content.slice(0, 9000)}`,
   }).catch(() => ({ files: [] as AppFile[] })); // Extra pages are a bonus: never lose the build over them
   files = merge(files, extra.files);
 
-  // Stage 4: polish the CSS against the now-known markup, then repair any audit findings in one pass.
+  // Stage 4: polish. It returns only the rules that are missing; we append them ourselves, so a long stylesheet
+  // can never be truncated and the existing design can never be accidentally deleted.
   steps.push('polish');
   const issues = audit(kindOf(files), files);
+  const cssSoFar = files.find(f => f.path === 'styles.css')?.content ?? '';
   const polished = await stage({
-    model, maxTokens: 9000, label: 'polish',
-    system: `You are a senior design engineer doing a final polish pass on a finished site. Return the COMPLETE improved styles.css, under 450 lines, never truncated. Raise quality without changing class names or markup.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nSpecifically: tighten the type scale and spacing rhythm, deepen the palette contrast, add the hover/focus/active states, make sure nothing overflows at 390px.`,
-    user: `Site: ${site.name}\nBrief: ${prompt}\nKnown issues to fix: ${issues.length ? issues.join('; ') : 'none - focus on polish'}\n\nCURRENT styles.css:\n${files[0].content}`,
+    model, maxTokens: 4000, label: 'polish',
+    system: `You are a senior design engineer polishing a finished stylesheet. Return ONLY ADDITIONAL CSS rules to append - no @import, no reset, no rules that already exist, at most 60 lines, under 6000 characters.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
+    user: `Site: ${site.name}\nBrief: ${prompt}\nMissing or weak: ${issues.length ? issues.join('; ') : 'hover/focus polish, depth, responsive gaps'}\n\nEXISTING styles.css (do not repeat any of it):\n${cssSoFar.slice(0, 12000)}`,
   }).catch(() => null);
-  if (polished?.files[0]?.path === 'styles.css') files = merge(files, polished.files);
+  const additions = polished?.files.find(f => f.path === 'styles.css')?.content ?? '';
+  if (additions.trim()) files = merge(files, [{ path: 'styles.css', content: cssSoFar + '\n\n/* ---- polish ---- */\n' + additions }]);
 
   return { files: finalise(files), site, steps };
 }
@@ -179,12 +212,12 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   const steps: string[] = ['design'];
   const css = await stage({
     model, maxTokens: 9000, label: 'design',
-    system: `You are a senior product designer writing app/globals.css for a Next.js 15 App Router product.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/globals.css']))}\nThis is an APPLICATION, not a marketing site: include app shell, sidebar or topbar, cards, tables, badges, buttons, inputs, empty states, toasts, modal. Dark surfaces allowed; keep tokens identical in name. 300-450 lines and COMPLETE.`,
+    system: `You are a senior product designer writing app/globals.css for a Next.js 15 App Router product.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/globals.css']))}\nThis is an APPLICATION, not a marketing site: include app shell, sidebar or topbar, cards, tables, badges, buttons, inputs, empty states, toasts, modal. Dark surfaces allowed; keep tokens identical in name. 180-260 lines and COMPLETE.`,
     user: `App brief: ${prompt}`,
-  });
+  }).catch(() => ({ files: [] as AppFile[], site: undefined }));
   const site = siteFrom(css.site, prompt);
   const files: AppFile[] = [
-    ...css.files,
+    ...(css.files.length ? css.files : [{ path: 'app/globals.css', content: FALLBACK_CSS }]),
     { path: 'package.json', content: pkg(site.name) },
     { path: 'tsconfig.json', content: TSCONFIG },
     { path: 'next.config.mjs', content: `/** @type {import('next').NextConfig} */\nconst nextConfig = { reactStrictMode: true };\nexport default nextConfig;\n` },
@@ -194,7 +227,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('screens');
   const page = await stage({
     label: 'screens', model, maxTokens: 8000,
-    system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (filters, tabs, modals, forms, optimistic updates), realistic seeded data, loading and empty states. ONE file, under 180 lines, complete.`,
+    system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (filters, tabs, modals, forms, optimistic updates), realistic seeded data, loading and empty states. ONE file, under 150 lines, complete.`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${css.files[0].content.slice(0, 9000)}`,
   });
   const pageFile = page.files.find(f => f.path === 'app/page.tsx');
@@ -204,7 +237,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('components');
   const parts = await stage({
     label: 'components', model, maxTokens: 8000,
-    system: `You are a senior front-end engineer adding the components the main screen imports. TypeScript, client components where needed, no new CSS files, real props and typed state. Each file under 140 lines and complete.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['components/Card.tsx']))}`,
+    system: `You are a senior front-end engineer adding the components the main screen imports. TypeScript, client components where needed, no new CSS files, real props and typed state. Each file under 110 lines and complete.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['components/Card.tsx']))}`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe main screen (return the 1-3 components it imports, matching the import paths exactly):\n${pageFile.content.slice(0, 5000)}\n\nSTYLESHEET CLASSES:\n${css.files[0].content.slice(0, 6000)}`,
   }).catch(() => null);
   if (parts) all = merge(all, parts.files.filter(f => /^components\//.test(f.path) && /\.(tsx|ts)$/.test(f.path)));
@@ -220,7 +253,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('preview');
   const preview = await stage({
     model, maxTokens: 10000, label: 'preview',
-    system: `You are a senior front-end engineer producing preview.html: ONE self-contained HTML document (inline CSS and JS, no external JS) that faithfully renders this app's main screen with working client-side interactions. It is what the user sees live.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}\nMatch the app's palette, type and layout. All state in JS variables; seeded data. Under 250 lines and COMPLETE. No <img> from the file system.`,
+    system: `You are a senior front-end engineer producing preview.html: ONE self-contained HTML document (inline CSS and JS, no external JS) that faithfully renders this app's main screen with working client-side interactions. It is what the user sees live.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}\nMatch the app's palette, type and layout. All state in JS variables; seeded data. Under 180 lines and COMPLETE. No <img> from the file system.`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${css.files[0].content.slice(0, 9000)}\n\nThe main screen:\n${(all.find(f => f.path === 'app/page.tsx')?.content ?? '').slice(0, 7000)}`,
   });
   all = merge(all, preview.files.filter(f => f.path === 'preview.html'));
