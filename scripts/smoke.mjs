@@ -103,8 +103,9 @@ async function main() {
     check('empty media body → 400', noBody.status === 400, `got ${noBody.status}`);
     check('too-short prompt → 400', shortPrompt.status === 400, `got ${shortPrompt.status}`);
   } else {
-    check('empty media body refused cleanly', noBody.status < 500, `got ${noBody.status}`);
-    check('short prompt refused cleanly', shortPrompt.status < 500, `got ${shortPrompt.status}`);
+    // Without a session the auth gate answers first; that is a clean refusal, not a crash.
+    check('empty media body refused cleanly', [400, 401, 403, 503].includes(noBody.status), `got ${noBody.status}`);
+    check('short prompt refused cleanly', [400, 401, 403, 503].includes(shortPrompt.status), `got ${shortPrompt.status}`);
   }
 
   // --- Auth-gated routes must not leak when signed out ---

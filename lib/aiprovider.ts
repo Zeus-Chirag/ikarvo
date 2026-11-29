@@ -92,3 +92,37 @@ export function aiSummary() {
   if (!p) return null;
   return { provider: p.name, primary: p.chain[0], fallbacks: p.chain.slice(1), chain: p.chain };
 }
+
+export type AiHealth = { answering: string | null; answeringAt: string | null; checkedAt: number };
+const HEALTH_TTL_MS = 5 * 60 * 1000;
+let cached: { at: number; result: AiHealth } | null = null;
+
+/**
+ * Cheap reachability probe so /api/status can say whether the model actually answers, not just that a key exists.
+ * Tries each model in the chain with a 1-token prompt and reports the first that responds. Cached for 5 minutes
+ * (a cold start pays one fast round-trip) and never throws: a failed probe just reports null.
+ */
+export async function aiHealth(): Promise<AiHealth> {
+  const p = aiProvider();
+  if (!p) return { answering: null, answeringAt: null, checkedAt: 0 };
+  if (cached && Date.now() - cached.at < HEALTH_TTL_MS) return cached.result;
+
+  let answering: string | null = null;
+  for (const model of p.chain) {
+    try {
+      const res = await fetch(`${p.base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.key}` },
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] }),
+      });
+      // Any non-auth, non-5xx answer means the provider and key are alive; the body does not matter.
+      if (res.ok || (res.status !== 401 && res.status !== 403)) { answering = res.ok ? model : null; }
+      if (res.ok) break;
+    } catch { /* try the next model */ }
+  }
+
+  const result: AiHealth = { answering, answeringAt: answering ? new Date().toISOString() : null, checkedAt: Date.now() };
+  cached = { at: Date.now(), result };
+  return result;
+}

@@ -16,7 +16,7 @@ export function appUrl(fallbackOrigin?: string) {
 }
 
 export type FeatureKey = 'supabase' | 'ai' | 'github' | 'vercel' | 'stripe' | 'media' | 'sessions' | 'x' | 'linkedin' | 'wordpress' | 'reddit' | 'google' | 'search' | 'youtube' | 'xsearch' | 'grounded' | 'scheduler' | 'meta';
-export type Feature = { ok: boolean; label: string; missing: string[]; note?: string; models?: ReturnType<typeof aiSummary> };
+export type Feature = { ok: boolean; label: string; missing: string[]; note?: string; models?: ReturnType<typeof aiSummary>; answering?: string | null; answeringAt?: string | null };
 
 function need(keys: string[]) { return keys.filter(k => !v(k)); }
 
