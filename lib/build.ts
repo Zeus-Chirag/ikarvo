@@ -323,7 +323,7 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('hero');
   const home = await stage({
     model, maxTokens: 11000, label: 'hero',
-    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 120 lines and under 9000 characters, complete document. main.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
+    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 110 lines and under 7000 characters, complete document. main.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
   }).catch(() => ({ files: [] as AppFile[], site: undefined }));
   // A page is mandatory, so if both attempts were cut off we ship a complete one written against the same stylesheet.
@@ -422,7 +422,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   const notes: string[] = [];
   const preview = await stage({
     label: 'preview', model, maxTokens: 6000, rawPath: 'preview.html',
-    system: `You are a senior front-end engineer producing preview.html: the main screen of an app, as a plain HTML document. The project's stylesheet is inlined into it automatically for you - do NOT paste the stylesheet, do NOT add a <link>. Use the SAME class names it defines, add a small <style> block (under 40 lines) for anything the stylesheet lacks, and a <script> at the end for working interactions with seeded data. Required: a header with the product name and nav, a page heading that states what this screen is for, at least 8 real content items (cards, rows or list entries with realistic values), two controls that visibly do something (filter/tab/segment, search, add, toggle, modal) and an empty state. 90-140 lines and under 7500 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
+    system: `You are a senior front-end engineer producing preview.html: the main screen of an app, as a plain HTML document. The project's stylesheet is inlined into it automatically for you - do NOT paste the stylesheet, do NOT add a <link>. Use the SAME class names it defines, add a small <style> block (under 40 lines) for anything the stylesheet lacks, and a <script> at the end for working interactions with seeded data. Required: a header with the product name and nav, a page heading that states what this screen is for, at least 8 real content items (cards, rows or list entries with realistic values), two controls that visibly do something (filter/tab/segment, search, add, toggle, modal) and an empty state. 80-110 lines and under 4200 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${appCss.slice(0, 7000)}`,
     check: f => {
       const html = f.find(x => x.path === 'preview.html')?.content ?? '';
@@ -438,7 +438,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     // The full-screen ask can truncate. Try once more for markup only, then fall back to the generic shell.
     const compact = await stage({
       label: 'preview2', model, maxTokens: 5000, rawPath: 'preview.html',
-      system: `Return ONLY the inner HTML of an app screen - no <html>, <head>, <style>, <link> or stylesheet. A semantic fragment: header with nav, h1, toolbar with two working controls, a list or grid of at least 8 items with realistic values, and a small <script> (max 30 lines) at the end that filters, toggles, adds or opens a modal. Use the stylesheet's class names: card, btn, btn primary, badge, grid, row, muted, small, kicker. 60-110 lines, under 6000 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
+      system: `Return ONLY the inner HTML of an app screen - no <html>, <head>, <style>, <link> or stylesheet. A semantic fragment: header with nav, h1, toolbar with two working controls, a list or grid of at least 8 items with realistic values, and a small <script> (max 30 lines) at the end that filters, toggles, adds or opens a modal. Use the stylesheet's class names: card, btn, btn primary, badge, grid, row, muted, small, kicker. 55-90 lines, under 3400 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
       user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${appCss.slice(0, 5000)}`,
       check: f => ((f.find(x => x.path === 'preview.html')?.content.length ?? 0) < 600 ? 'the markup was too short' : null),
     }).catch((e: Error) => { notes.push('preview2: ' + e.message.slice(0, 180)); return null; });
@@ -449,7 +449,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('screens');
   const page = await stage({
     label: 'screens', model, maxTokens: 6000,
-    system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (search, filters, tabs, forms), realistic seeded data, loading and empty states. ONE file, 80-110 lines, under 8000 characters, complete.`,
+    system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (search, filters, tabs, forms), realistic seeded data, loading and empty states. ONE file, 70-95 lines, under 4500 characters, complete.`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${appCss.slice(0, 8000)}`,
     rawPath: 'app/page.tsx',
     check: f => {
@@ -464,7 +464,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('components');
   const parts = await stage({
     label: 'components', model, maxTokens: 5000,
-    system: `You are a senior front-end engineer adding the components the main screen imports. TypeScript, client components where needed, no new CSS files, typed props. Each file 40-90 lines, under 5000 characters, complete.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['components/Row.tsx']))}`,
+    system: `You are a senior front-end engineer adding the components the main screen imports. TypeScript, client components where needed, no new CSS files, typed props. Each file 35-70 lines, under 3200 characters, complete.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['components/Row.tsx']))}`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe main screen (return 1-2 components it imports, matching import paths exactly):\n${pageFile.content.slice(0, 4000)}`,
   }).catch(() => null);
   if (parts) all = merge(all, parts.files.filter(f => /^components\//.test(f.path) && /\.(tsx|ts)$/.test(f.path)));
