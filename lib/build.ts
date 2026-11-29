@@ -417,7 +417,19 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     },
   }).catch(() => null);
   let all: AppFile[] = files;
-  if (preview) all = merge(all, preview.files.filter(f => f.path === 'preview.html'));
+  if (preview) {
+    all = merge(all, preview.files.filter(f => f.path === 'preview.html'));
+  } else {
+    // The full-screen ask can truncate. Try once more for markup only, then fall back to the generic shell.
+    const compact = await stage({
+      label: 'preview2', model, maxTokens: 5000,
+      system: `Return ONLY the inner HTML of an app screen - no <html>, <head>, <style>, <link> or stylesheet. A semantic fragment: header with nav, h1, toolbar with two working controls, a list or grid of at least 8 items with realistic values, and a small <script> (max 30 lines) at the end that filters, toggles, adds or opens a modal. Use the stylesheet's class names: card, btn, btn primary, badge, grid, row, muted, small, kicker. 60-110 lines, under 6000 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
+      user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${appCss.slice(0, 5000)}`,
+      check: f => ((f.find(x => x.path === 'preview.html')?.content.length ?? 0) < 600 ? 'the markup was too short' : null),
+    }).catch(() => null);
+    const ok = compact?.files.find(f => f.path === 'preview.html')?.content ?? '';
+    if (ok.trim()) all = merge(all, [{ path: 'preview.html', content: `<body>${ok}</body>` }]);
+  }
 
   steps.push('screens');
   const page = await stage({
@@ -603,7 +615,9 @@ function finalise(files: AppFile[]): AppFile[] {
   const linked = cleaned.map(f => f.content.includes('.html"')
     ? { ...f, content: f.content.replace(/href="([^"#:?]+\.html)"/gi, (m, target) => (pages.has(target) ? m : 'href="#"')) }
     : f);
-  return wire(linked);
+  return wire(linked.map(f => (f.path === 'styles.css'
+    ? { ...f, content: f.content + '\n\n/* ---- safety ---- */\nhtml,body{max-width:100%;overflow-x:hidden}\nimg,svg,video,iframe,table,pre{max-width:100%}\n.grid>*,.row>*,.cols>*{min-width:0}\npre,table{overflow-x:auto}' }
+    : f)));
 }
 
 export async function build(opts: { kind: Kind; prompt: string; model?: string; tier: string }): Promise<BuildResult> {
