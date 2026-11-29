@@ -113,6 +113,17 @@ sane, video is gated on Free, unconfigured providers fail with a clean 503 (neve
 400. It adapts: in preview mode it asserts the free-plan behaviour, and against a real deployment it asserts those
 routes refuse anonymous callers. Non-zero exit on any failure, so CI can gate on it.
 
+**UI checks** (real browser, Build Studio). Stubs the AI at the network layer, so it needs no keys:
+
+```bash
+npm run smoke:ui                             # against localhost:3000
+BASE_URL=https://ikarvo.vercel.app npm run smoke:ui
+```
+
+Guards the ways the studio used to break on a phone: sending a prompt hid the chat and composer behind the preview
+veil, a failed first build collapsed the workspace back to the landing screen, and the preview toolbar overflowed
+390px (widening the page and pushing toasts off-screen). Skips cleanly when no browser is available.
+
 ## Layout
 
 ```

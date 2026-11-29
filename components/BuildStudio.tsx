@@ -49,7 +49,7 @@ export default function BuildStudio() {
   const [p, setP] = useState<Project>({ prompt: '', html: '' }); const [draft, setDraft] = useState('');
   const [tab, setTab] = useState<'preview' | 'code'>('preview'); const [device, setDevice] = useState<'desktop' | 'tablet' | 'phone'>('desktop');
   const [pane, setPane] = useState<'chat' | 'preview'>('chat');
-  const [busy, setBusy] = useState(''); const [phase, setPhase] = useState(0); const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(''); const [phase, setPhase] = useState(0); const [error, setError] = useState<unknown>(null); const [attempted, setAttempted] = useState(false);
   const [repo, setRepo] = useState(''); const [kind, setKind] = useState<Kind>('web'); const [webOn, setWebOn] = useState(false); const [tier, setTierS] = useState<Tier>('pro'); const [tierOpen, setTierOpen] = useState(false); const tierRef = useRef<HTMLSpanElement>(null); const [opts, setOpts] = useState(false); const [listening, setListening] = useState(false); const [canTalk, setCanTalk] = useState(false); const rec = useRef<Speech | null>(null); const optRef = useRef<HTMLSpanElement>(null); const [page, setPage] = useState('index.html'); const [file, setFile] = useState('index.html');
   const [ship, setShip] = useState(false); const [viewing, setViewing] = useState<number | null>(null); const [nonce, setNonce] = useState(0);
   const [recent, setRecent] = useState<Doc<Project>[]>([]);
@@ -60,7 +60,7 @@ export default function BuildStudio() {
   const liveKind: Kind = live ? kindOf(live) : kindOf(p);
   const pages = files && liveKind === 'site' ? files.filter(f => f.path.endsWith('.html')).map(f => f.path) : [];
   const srcDoc = files ? (liveKind === 'site' ? previewDoc(files, page) : html) : withShim(html); const shown = files?.find(f => f.path === file) ?? files?.[0];
-  const code = files ? shown?.content ?? '' : html; const started = !!p.html || busy === 'generate';
+  const code = files ? shown?.content ?? '' : html; const started = !!p.html || busy === 'generate' || attempted;
 
   useEffect(() => { const on = (e: MessageEvent) => { const d = e.data as { ikarvoPage?: string }; if (d?.ikarvoPage && files?.some(f => f.path === d.ikarvoPage)) setPage(d.ikarvoPage); }; window.addEventListener('message', on); return () => window.removeEventListener('message', on); }, [files]);
   useEffect(() => { const w = window as unknown as Record<string, unknown>; setCanTalk(!!(w.SpeechRecognition || w.webkitSpeechRecognition)); }, []);
@@ -88,7 +88,7 @@ export default function BuildStudio() {
   }
   async function generate() {
     const ask = draft.trim(); if (ask.length < 4) return;
-    setBusy('generate'); setError(null); setViewing(null); setPane('preview');
+    setBusy('generate'); setError(null); setViewing(null); setAttempted(true);
     try {
       let out: Pick<Project, 'html' | 'files' | 'model' | 'kind'>;
       { const same = !!p.files && kindOf(p) === kind;
@@ -96,7 +96,7 @@ export default function BuildStudio() {
         out = { files: r.files, html: previewFor(kind, r.files), model: r.model, kind }; if (!r.files.some(f => f.path === page)) setPage('index.html'); if (!r.files.some(f => f.path === file)) setFile('index.html'); }
       const v: Version = { at: new Date().toISOString(), prompt: ask, ...out };
       const next: Project = { ...p, ...out, prompt: p.prompt || ask, versions: [...versions, v].slice(-MAX_VERSIONS) };
-      setP(next); setDraft(''); setTab('preview'); await persist(next, title || nameFrom(next.prompt)); toast(`Version ${next.versions!.length} built with ${out.model}`);
+      setP(next); setDraft(''); setTab('preview'); setPane('preview'); await persist(next, title || nameFrom(next.prompt)); toast(`Version ${next.versions!.length} built with ${out.model}`);
     } catch (e) { setError(e); setPane('chat'); } finally { setBusy(''); }
   }
   async function restore(i: number) { const v = versions[i]; const next: Project = { ...p, html: v.html, files: v.files, model: v.model, versions: [...versions, { ...v, at: new Date().toISOString(), prompt: `Restored version ${i + 1}` }].slice(-MAX_VERSIONS) };
@@ -111,7 +111,7 @@ export default function BuildStudio() {
     catch (e) { setError(e); } finally { setBusy(''); } }
   const exportIt = () => { const slug = (title || 'app').toLowerCase().replace(/[^a-z0-9]+/g, '-'); if (files) download(`${slug}.zip`, zip(files), 'application/zip'); else download(`${slug}.html`, html, 'text/html'); };
   const openTab = () => { const w = window.open('', '_blank'); if (w) { w.document.open(); w.document.write(srcDoc); w.document.close(); } };
-  const reset = () => { setId(undefined); setTitle(''); setP({ prompt: '', html: '' }); setDraft(''); setError(null); setPage('index.html'); setFile('index.html'); setViewing(null); setFrom(''); };
+  const reset = () => { setId(undefined); setTitle(''); setP({ prompt: '', html: '' }); setDraft(''); setError(null); setPage('index.html'); setFile('index.html'); setViewing(null); setFrom(''); setAttempted(false); };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); generate(); } };
   const model = status.ai.ok ? (status.ai.note ?? '').replace(/^Model: /, '').split(' via ')[0] : 'AI not configured';
 
