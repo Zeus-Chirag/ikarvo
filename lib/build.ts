@@ -279,7 +279,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('preview');
   const preview = await stage({
     label: 'preview', model, maxTokens: 6000,
-    system: `You are a senior front-end engineer producing preview.html: ONE self-contained HTML document (inline CSS and JS, no external JS) that faithfully renders this app's main screen with working client-side interactions. Under 160 lines and under 9000 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}\nMatch the app's palette and type. All state in JS variables; seeded data.`,
+    system: `You are a senior front-end engineer producing preview.html: the main screen of an app, as a plain HTML document. The project's stylesheet is inlined into it automatically for you - do NOT paste the stylesheet, do NOT add a <link>. Use the SAME class names it defines, add a small <style> block (under 40 lines) for anything the stylesheet lacks, and a <script> at the end for working interactions (filters, tabs, modals, forms) with seeded data. Under 140 lines and under 7500 characters, COMPLETE.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['preview.html']))}`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe app's stylesheet:\n${css.files[0].content.slice(0, 7000)}`,
   }).catch(() => null);
   let all: AppFile[] = files;
@@ -291,7 +291,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     system: `You are a senior front-end engineer building the main screen of a Next.js 15 App Router product against an EXISTING globals.css. Use the stylesheet's class names; add no new CSS files.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['app/page.tsx']))}\nRules: TypeScript, 'use client' where state is used, real working interactions (search, filters, tabs, forms), realistic seeded data, loading and empty states. ONE file, 80-110 lines, under 8000 characters, complete.`,
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${css.files[0].content.slice(0, 8000)}`,
   }).catch(() => null);
-  const pageFile = page?.files.find(f => f.path === 'app/page.tsx') ?? { path: 'app/page.tsx', content: FALLBACK_PAGE };
+  const pageFile = page?.files.find(f => f.path === 'app/page.tsx' && f.content.trim().length > 600) ?? { path: 'app/page.tsx', content: FALLBACK_PAGE };
   all = merge(all, [pageFile]);
 
   steps.push('components');
@@ -301,6 +301,13 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
     user: `App: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nThe main screen (return 1-2 components it imports, matching import paths exactly):\n${pageFile.content.slice(0, 4000)}`,
   }).catch(() => null);
   if (parts) all = merge(all, parts.files.filter(f => /^components\//.test(f.path) && /\.(tsx|ts)$/.test(f.path)));
+
+  // Guarantee the preview: inline the generated stylesheet into whatever markup the model produced (so it is
+  // styled by the same design system), or fall back to a compact shell if it produced nothing usable.
+  const globals = all.find(f => f.path === 'app/globals.css')?.content ?? FALLBACK_CSS;
+  const previewFile = all.find(f => f.path === 'preview.html');
+  const previewHtml = previewFile && previewFile.content.trim().length > 1200 ? previewFile.content : FALLBACK_PREVIEW;
+  all = merge(all.filter(f => f.path !== 'preview.html'), [{ path: 'preview.html', content: withStylesheet(previewHtml, globals) }]);
 
   steps.push('data');
   const api = await stage({
@@ -394,6 +401,34 @@ function wire(files: AppFile[]): AppFile[] {
     return { path: f.path, content: html };
   });
 }
+
+
+/** Put the project's own stylesheet inside the preview document, so the preview is styled by the design system. */
+function withStylesheet(html: string, css: string): string {
+  const block = `<style>\n${css}\n</style>`;
+  if (/<style[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, m => m + '\n' + block);
+  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, m => m + '\n' + block);
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + block + '</head><body>' + html + '</body></html>';
+}
+
+/** Last-resort preview markup: a real, styled app shell rather than a blank pane. */
+const FALLBACK_PREVIEW = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Preview</title></head>
+<body>
+<header class="app-head"><a href="#" class="brand">App</a><nav><a href="#">Overview</a><a href="#">Reports</a><a href="#">Settings</a></nav></header>
+<main class="wrap">
+  <section class="app-head"><div><h1>Overview</h1><p>Everything that needs your attention today.</p></div><button class="btn primary" id="new">New item</button></section>
+  <div class="grid"><div class="card"><strong>12</strong><span>Open</span></div><div class="card"><strong>4</strong><span>In review</span></div><div class="card"><strong>37</strong><span>Done</span></div></div>
+  <ul class="list" id="list"><li class="card"><strong>Login fails on Safari</strong><span>Maya - open - 2m ago</span></li><li class="card"><strong>Export drops the last row</strong><span>Ilya - pending - 1h ago</span></li><li class="card"><strong>Add SSO for enterprise</strong><span>Noah - open - 3h ago</span></li></ul>
+</main>
+<script>
+document.getElementById('new').addEventListener('click', function () {
+  var li = document.createElement('li'); li.className = 'card';
+  li.innerHTML = '<strong>Untitled item</strong><span>Just now - draft</span>';
+  document.getElementById('list').prepend(li);
+});
+</script>
+</body></html>`;
 
 /** Used only when the model forgets main.js: enhance whatever markup exists, never throw. */
 const MAIN_JS = `(function () {
