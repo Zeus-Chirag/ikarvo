@@ -833,9 +833,31 @@ function finalise(files: AppFile[], fonts = ''): AppFile[] {
     : f)), fonts);
 }
 
+/** True when the site came out as the built-in template rather than a generated page. */
+function usedFallbackSite(r: BuildResult): boolean {
+  const css = r.files.find(f => f.path === 'styles.css')?.content ?? '';
+  const html = r.files.find(f => f.path === 'index.html')?.content ?? '';
+  return css.startsWith(':root{--bg:#fbfaf8') || /Why teams switch/i.test(html);
+}
+
 export async function build(opts: { kind: Kind; prompt: string; model?: string; tier: string }): Promise<BuildResult> {
-  if (opts.kind === 'landing') return buildSite(opts.prompt, opts.model, true);
-  if (opts.kind === 'site') return buildSite(opts.prompt, opts.model);
-  if (opts.kind === 'web') return buildWeb(opts.prompt, opts.model);
+  // Provider truncation is the main cause of the template fallback, and it is intermittent: one automatic second
+  // attempt costs a little latency and turns "template again" into a real generated site most of the time.
+  if (opts.kind === 'landing' || opts.kind === 'site') {
+    const single = opts.kind === 'landing';
+    const first = await buildSite(opts.prompt, opts.model, single);
+    if (!usedFallbackSite(first)) return first;
+    const second = await buildSite(opts.prompt, opts.model, single).catch(() => null);
+    if (second && !usedFallbackSite(second)) { second.notes = [...(first.notes ?? []), 'First attempt fell back to the built-in template; retried and produced a generated site.']; second.steps = [...new Set([...(first.steps ?? []), ...(second.steps ?? [])])]; return second; }
+    return second ?? first;
+  }
+  if (opts.kind === 'web') {
+    const looksBuiltIn = (r: BuildResult) => (r.notes ?? []).some(n => /preview: replaced with the built-in shell|screens: fell back/.test(n));
+    const first = await buildWeb(opts.prompt, opts.model);
+    if (!looksBuiltIn(first)) return first;
+    const second = await buildWeb(opts.prompt, opts.model).catch(() => null);
+    if (second && !looksBuiltIn(second)) { second.notes = [...(first.notes ?? []), 'First attempt lost the generated screen; retried and produced a real app screen.']; second.steps = [...new Set([...(first.steps ?? []), ...(second.steps ?? [])])]; return second; }
+    return second ?? first;
+  }
   return buildMobile(opts.prompt, opts.model);
 }
