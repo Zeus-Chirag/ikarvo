@@ -494,18 +494,29 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
     if (add.trim()) files = [{ path: 'styles.css', content: firstCss + '\n\n/* ---- components ---- */\n' + add }];
   }
 
-  // Stage 2: index.html consumes those classes; it must not invent new ones.
+  // Stage 2: index.html consumes those classes; it must not invent new ones. The page is generated in two
+  // halves (top: head/header/hero, bottom: sections/footer) because a single full-page answer gets truncated.
   steps.push('hero');
-  const home = await stage({
-    model, maxTokens: 14000, label: 'hero', rawPath: 'index.html',
-    rawCheck: raw => (/^\s*<!doctype|^\s*<html/i.test(raw)
-      ? (raw.length > 6000 || /<\/html>/i.test(raw) ? null : 'the answer was too short to be the page')
-      : 'the answer was an HTML fragment, not a complete page'),
-    system: `You are a senior front-end engineer building a page against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script> (main.js is provided for you - do not write it); a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html']))}\nindex.html: ONE complete page, at most 80 lines and under 5800 characters${single ? ' (standalone landing page: navigation anchors to sections on this page, never to other .html files)' : ''}, with at least three inline SVG graphics (a hero illustration/mockup, a data-viz sparkline or bars, and icons) and data-reveal attributes on section headers.`,
-    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
+  const top = await stage({
+    model, maxTokens: 7000, label: 'hero', rawPath: 'index.html',
+    rawCheck: raw => (/^\s*<!doctype|^\s*<html/i.test(raw) && /<\/(section|header)>/i.test(raw) && raw.length > 1200 ? null : 'the answer was an HTML fragment, not a page opening'),
+    system: `You are a senior front-end engineer building the TOP of a page against an EXISTING stylesheet. Use its class names.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html']))}\nReturn the page opening ONLY: <!doctype html>, <html>, <head> with <meta name="viewport">, a Google Fonts <link>, <title>, meta description and <link rel="stylesheet" href="styles.css">, then <body> with the header/nav and the hero section (headline, subhead, two CTAs, one inline SVG illustration or mockup). Do NOT close </body></html> and do NOT write the rest of the page - the second half is generated separately. Under 3400 characters${single ? '; navigation anchors to sections on this page (never other .html files)' : ''}.`,
+    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 12000)}`,
   }).catch((e: Error) => { notes.push('hero: ' + e.message.slice(0, 220)); return { files: [] as AppFile[], site: undefined }; });
-  // A page is mandatory, so if both attempts were cut off we ship a complete one written against the same stylesheet.
-  files = merge(files, home.files.length ? home.files : [{ path: 'index.html', content: fallbackSiteHtml(site, prompt) }]);
+  const topHtml = top.files.find(f => f.path === 'index.html')?.content ?? '';
+  const bottom: { files: AppFile[] } | null = topHtml ? await stage({
+    model, maxTokens: 7000, label: 'hero2', rawPath: 'index.html',
+    rawCheck: raw => (/^\s*<(section|main|div)/i.test(raw) && /<\/footer>|<\/section>/i.test(raw) && raw.length > 900 ? null : 'the answer was not a section fragment'),
+    system: `You are a senior front-end engineer building the REST of a page against an EXISTING stylesheet. Use its class names. Reply with PLAIN HTML only - no <html>, <head>, <body> or explanation.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html']))}\nReturn ONLY the sections after the hero, in order: three feature/proof cards, a stats or testimonial band, a pricing or offer block, a FAQ or CTA band, and the footer with columns and a small form. Use data-reveal on section headers and at least two inline SVG icons. Start at the first <section> and end with </footer>. Under 3400 characters, complete.`,
+    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nTHE PAGE OPENING ALREADY WRITTEN (continue this page, do not repeat the hero):\n${topHtml.slice(0, 2600)}\n\nSTYLESHEET (class names):\n${files[0].content.slice(0, 9000)}`,
+  }).catch((e: Error) => { notes.push('hero2: ' + e.message.slice(0, 220)); return null; }) : null;
+  const bottomHtml = bottom?.files.find((f: AppFile) => f.path === 'index.html')?.content ?? '';
+  if (topHtml) {
+    const page = topHtml.replace(/\s*$/, '') + '\n' + (bottomHtml || '') + (/<\/html>/i.test(bottomHtml) ? '' : '\n</body>\n</html>');
+    files = merge(files, [{ path: 'index.html', content: page }]);
+  } else {
+    files = merge(files, [{ path: 'index.html', content: fallbackSiteHtml(site, prompt) }]);
+  }
 
   // Stage 3: the remaining pages, sharing the real header/footer extracted from index.html. A landing page is
   // deliberately one page, so this stage is skipped and the nav links to other pages are stripped later.
