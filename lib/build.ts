@@ -829,7 +829,7 @@ function finalise(files: AppFile[], fonts = ''): AppFile[] {
     return { ...f, content: f.content.replace(/\s*$/, '') + (/<\/body>/i.test(f.content) ? '\n</html>' : '\n</body>\n</html>') };
   });
   return wire(repaired.map(f => (f.path === 'styles.css'
-    ? { ...f, content: f.content + '\n\n/* ---- safety ---- */\nhtml,body{max-width:100%;overflow-x:hidden}\nimg,svg,video,iframe,table,pre{max-width:100%}\n.grid>*,.row>*,.cols>*{min-width:0}\npre,table{overflow-x:auto}' }
+    ? { ...f, content: f.content + '\n\n/* ---- safety ---- */\nhtml,body{max-width:100%;overflow-x:hidden}\nimg,svg,video,iframe,table,pre{max-width:100%}\n.grid>*,.row>*,.cols>*{min-width:0}\npre,table{overflow-x:auto}\n@media (max-width:720px){\n  header nav ul,header .nav-links{position:static!important;display:none!important;width:auto!important}\n  header nav.open ul,header .nav-links.open{display:flex!important;flex-direction:column;gap:.5rem}\n  [class*="days"],[class*="tiers"],[class*="columns"],[class*="grid"]{grid-template-columns:1fr!important}\n  [class*="row"]{flex-wrap:wrap!important}\n}' }
     : f)), fonts);
 }
 
