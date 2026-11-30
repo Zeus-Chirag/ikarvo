@@ -40,10 +40,24 @@ The consent screen is **External + Testing**, which Google caps at **100 test us
 
 ## 2. Meta ads (Facebook / Instagram publishing + campaigns)
 
-1. developers.facebook.com → create an app (type: Business).
-2. Add products: **Marketing API** and **Facebook Login for Business**.
-3. OAuth redirect: `https://ikarvo.vercel.app/api/meta/callback`.
-4. Add `META_APP_ID`, `META_APP_SECRET`. App review is required for `ads_management`/`pages_manage_posts` on live accounts.
+Unlike most rows, Meta credentials do **not** need Vercel environment variables: the owner
+pastes App ID + App Secret in **Integrations → Meta Ads → App credentials** and they are
+sealed (AES-256-GCM) in the database, exactly like Google.
+
+1. Open developers.facebook.com → **Create app**. Name it `Ikarvo`, choose **Other → Business**
+   (or "Business" on the current wizard) and pick the business portfolio that owns your Page.
+2. In the new app: **Add product → Marketing API**, then **Add product → Facebook Login for Business**.
+3. Facebook Login for Business → Settings → **Valid OAuth Redirect URIs**:
+   `https://ikarvo.vercel.app/api/meta/callback`
+   (copy the exact value shown in the Integrations app-credentials form; it follows `APP_URL`).
+4. App settings → Basic: copy **App ID** and **App Secret** into the Integrations form and save.
+5. In the app's **App roles**, add yourself as Administrator and any pilot Page owners as Testers.
+6. Status stays **Development** while you test: only admins/testers can use it, the app owner's own
+   Pages and ad accounts work. Production (arbitrary customers) needs **App Review + Business
+   verification** for `ads_management`, `ads_read`, `pages_show_list`, `pages_manage_posts`,
+   `business_management` — that is the days-to-weeks step; plan it before a public launch.
+
+Same in-app form works for Vercel; Google is documented in §1.
 
 ## 3. Social publishing
 
