@@ -49,6 +49,12 @@ function tree(files: AppFile[]) { const g: Record<string, AppFile[]> = {}; for (
 
 export default function BuildStudio() {
   const { store, toast, status, pendingProject, clearPending, handoff, take, act, openProject } = useWs();
+  // OAuth/BYO connections live per user (BYO tokens, sealed cookies) and are not part of the
+  // public feature flags, so ask the authenticated Integrations API which ship targets are live.
+  const [linked, setLinked] = useState<{ github: boolean; vercel: boolean }>({ github: false, vercel: false });
+  useEffect(() => { let on = true; api<{ connections?: { github?: { connected?: boolean }; vercel?: { connected?: boolean } } }>('/api/integrations')
+    .then(r => { if (on) setLinked({ github: !!r.connections?.github?.connected, vercel: !!r.connections?.vercel?.connected }); }).catch(() => {}); return () => { on = false; }; }, []);
+  const ghOk = status.github.ok || linked.github; const vcOk = status.vercel.ok || linked.vercel;
   const [from, setFrom] = useState(''); const auto = useRef(false);
   const [id, setId] = useState<string | undefined>(); const [title, setTitle] = useState('');
   const [p, setP] = useState<Project>({ prompt: '', html: '' }); const [draft, setDraft] = useState(''); const [sent, setSent] = useState('');
@@ -194,9 +200,9 @@ export default function BuildStudio() {
         {ship && <div className="b-pop" role="dialog" aria-label="Deploy and share">
           <h3>Ship this app</h3>
           <label className="label">Repository name<input className="input" value={repo} onChange={e => setRepo(e.target.value)} placeholder={title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'my-app'} /></label>
-          <button className="btn wide" disabled={!!busy || !status.github.ok} onClick={push} title={status.github.ok ? '' : 'GitHub push is coming soon'}><Icon name="github" />{busy === 'github' ? 'Pushing…' : 'Push to GitHub'}</button>
-          <button className="btn wide" disabled={!!busy || !status.vercel.ok} onClick={deploy} title={status.vercel.ok ? '' : 'Vercel deploy is coming soon'}><Icon name="triangle" />{busy === 'vercel' ? 'Deploying…' : 'Deploy to Vercel'}</button>
-          {(!status.github.ok || !status.vercel.ok) && <p className="small muted">{!status.github.ok && <>GitHub needs {status.github.missing.join(', ')}. </>}{!status.vercel.ok && <>Vercel needs {status.vercel.missing.join(', ')}.</>}</p>}
+          <button className="btn wide" disabled={!!busy || !ghOk} onClick={push} title={ghOk ? '' : 'Connect GitHub first (Integrations → GitHub)'}><Icon name="github" />{busy === 'github' ? 'Pushing…' : 'Push to GitHub'}</button>
+          <button className="btn wide" disabled={!!busy || !vcOk} onClick={deploy} title={vcOk ? '' : 'Connect Vercel first (Integrations → Vercel)'}><Icon name="triangle" />{busy === 'vercel' ? 'Deploying…' : 'Deploy to Vercel'}</button>
+          {(!ghOk || !vcOk) && <p className="small muted">{!ghOk && <>GitHub is not connected yet — open Integrations → GitHub. </>}{!vcOk && <>Vercel is not connected yet — open Integrations → Vercel.</>}</p>}
           {p.deployUrl ? <div className="b-live"><span className="chip good">Live</span><a className="link small" href={p.deployUrl} target="_blank" rel="noreferrer">{p.deployUrl.replace(/^https?:\/\//, '')}</a>
             <button className="btn ghost sm icon" aria-label="Copy link" onClick={() => { navigator.clipboard.writeText(p.deployUrl!); toast('Link copied'); }}><Icon name="copy" /></button></div>
             : <p className="small muted">Deploying gives you a public URL to share.</p>}
