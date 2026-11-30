@@ -473,7 +473,9 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
   // styled by the same design system), or fall back to a compact shell if it produced nothing usable.
   const globals = all.find(f => f.path === 'app/globals.css')?.content ?? FALLBACK_CSS;
   const previewFile = all.find(f => f.path === 'preview.html');
-  const previewHtml = previewFile && previewFile.content.trim().length > 1200 ? previewFile.content : FALLBACK_PREVIEW;
+  const previewOk = !!previewFile && previewFile.content.trim().length > 400;
+  if (!previewOk) notes.push('preview: replaced with the built-in shell');
+  const previewHtml = previewOk ? (previewFile as AppFile).content : FALLBACK_PREVIEW;
   all = merge(all.filter(f => f.path !== 'preview.html'), [{ path: 'preview.html', content: withStylesheet(previewHtml, globals) }]);
 
   steps.push('data');
