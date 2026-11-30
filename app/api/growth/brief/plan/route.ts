@@ -15,5 +15,5 @@ export const POST = aiJsonRoute(b => {
   const brief = briefText(b.brief), page = str(b.pageText, 6000);
   if (!brief && page.length < 80 && notes.length < 40) return 'Write the strategy brief first, or run the site audit.';
   const ctx = `URL: ${url}\nTitle: ${title}\nMeta description: ${description}\nOwner notes: ${notes || '(none)'}\n\nEXISTING STRATEGY BRIEF:\n${brief || '(not written yet)'}\n\nPAGE TEXT (excerpt):\n${page}`;
-  return { maxTokens: 2600, system: SYSTEM, user: ctx, normalize: normPlan, validate: validatePlan, repair: (r: Json) => planRepairCalls(r, ctx), rounds: 2 };
+  return { maxTokens: 2600, system: SYSTEM, user: ctx, normalize: normPlan, validate: validatePlan, repair: (r: Json) => planRepairCalls(r, ctx), rounds: 3 };
 });

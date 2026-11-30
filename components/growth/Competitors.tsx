@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useWs, ErrorNote, Acts } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { beatPrompt } from './actions';
 import { briefFor } from './useBrand';
 import { api, fmtDate } from '@/lib/client/api';
@@ -64,7 +65,7 @@ export default function Competitors() {
         <button className="btn primary" disabled={finding || !name.trim()} onClick={find}>{finding ? <><span className="spin" />Searching &amp; verifying…</> : found ? 'Find again' : 'Find competitors'}</button>
         {found && <span className="small muted">{found.verified ? `Live search · ${found.checked ?? 0} candidate sites checked · ${found.competitors.length} verified` : found.source === 'live search' ? `Live search · ${found.checked ?? 0} candidate sites checked · ${found.competitors.length} unconfirmed` : `AI suggestions · ${found.competitors.length} unverified`}{found.engine ? ` · ${found.engine}` : ''}</span>}
       </div>
-      <ErrorNote error={findError} onClose={() => setFindError(null)} />
+      <AiErrorNote error={findError} onClose={() => setFindError(null)} onRetry={find} busy={finding} retryLabel="Try again" />
       {found && <div className="row between" style={{ marginTop: 14 }}>
         <span className={`chip ${found.verified ? 'good' : found.source === 'live search' ? '' : 'bad'}`}>{found.verified ? 'Live search, verified' : found.source === 'live search' ? 'Live search, relevance not confirmed' : 'Model only, unverified'}</span>
         {!!found.competitors.length && <div className="row">{!!brand && <button className="btn sm" disabled={saving} onClick={() => keepItems(found.competitors)}>{saving ? 'Saving…' : `Save all ${found.competitors.length} to brand`}</button>}</div>}

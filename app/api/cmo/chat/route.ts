@@ -8,6 +8,9 @@ import { webSearch } from '@/lib/search';
 import { hn, reddit, INTENT } from '@/lib/community';
 import { normalizeUrl, safeFetch } from '@/lib/site';
 import { discoverCompetitors, serverDeps } from '@/lib/competitors';
+import { googleAccess } from '@/lib/google';
+import { gscState, readSearchConsole, performanceUrl } from '@/lib/cmo/gsc';
+import { findingsSummary } from '@/lib/cmo/seo';
 import { appendSources, sourcesFromTool, type Source } from './sources';
 
 type Call = { name: string; args?: Record<string, unknown> };
@@ -18,6 +21,7 @@ const TOOLS = `TOOLS you can call (live data; use them instead of guessing whene
 - community_search {"query": string, "days"?: number} — recent Reddit + Hacker News threads
 - backlink_search {"topic": string} — guest-post, resource-page, listicle and directory opportunities
 - read_site {"url": string} — fetch a page (title, description, headings, text excerpt)
+- search_console {} — the user's connected Google Search Console, last 28 days vs the previous 28: top queries/pages, clicks, impressions, CTR, striking-distance queries and pages losing impressions. Use this whenever the user asks what to write next, which queries/pages matter, or about their search traffic. If Google is not connected it returns a fix instead of data, so never invent numbers.
 To call tools, return ONLY {"tool_calls":[{"name":..., "args":{...}}]} (max 3). After you get TOOL RESULTS, answer normally and cite URLs from them.`;
 const clip = (x: unknown, n = 3500) => JSON.stringify(x).slice(0, n);
 type ToolOut = { text: string; result?: unknown };
@@ -35,6 +39,18 @@ async function runTool(c: Call, brief: Ctx): Promise<ToolOut> {
       return { text: clip(sorted), result: sorted }; }
     if (c.name === 'backlink_search') { const t = s('topic') || brief.category || brief.name || '';
       const result = (await Promise.all([`"${t}" "write for us"`, `${t} intitle:resources`, `best ${t} tools`, `${t} "submit your tool"`].map(q => webSearch(q, 6).catch(() => [])))).flat(); return { text: clip(result, 5000), result }; }
+    if (c.name === 'search_console') {
+      const state = await gscState(brief.domain || '');
+      const unavailable = { connected: false, configured: state.configured, fix: state.fix, connectUrl: state.fix ? '/app?view=integrations' : undefined };
+      if (!state.configured || !state.connected || !state.site) return { text: clip(unavailable, 1200), result: unavailable };
+      const token = await googleAccess(); if (!token) return { text: clip(unavailable, 1200), result: unavailable };
+      const rep = await readSearchConsole(token, state.site);
+      const result = { connected: true, site: state.site, source: performanceUrl(state.site), range: rep.range, totals: rep.findings.totals, previous: rep.findings.previous, deltas: rep.findings.deltas,
+        topQueries: rep.findings.topQueries, topPages: rep.findings.topPages, striking: rep.findings.striking, losingPages: rep.findings.losingPages, quickWins: rep.findings.quickWins };
+      return { text: clip(`${findingsSummary(rep.findings)}
+
+Source: ${performanceUrl(state.site)}`, 6000), result };
+    }
     if (c.name === 'read_site') { const { res, url } = await safeFetch(normalizeUrl(s('url', 300)), 10000); const html = (await res.text()).slice(0, 800_000);
       const txt = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
       const result = { url: url.toString(), status: res.status, title: html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim(), text: txt.slice(0, 2500) };
@@ -69,6 +85,7 @@ Return strict JSON: {"reply": markdown string, "actions": [{"label": string, "ki
     if (/reddit|hacker ?news|\bhn\b|thread|communit|forum|where .*(customer|user)s?/i.test(last)) auto.push({ name: 'community_search', args: { query: bp.category || bp.name } });
     if (/backlink|guest post|link building|directories|listicle/i.test(last)) auto.push({ name: 'backlink_search', args: { topic: bp.category || bp.name } });
     if (/my (site|website|homepage|landing)/i.test(last) && str(pr.url, 300)) auto.push({ name: 'read_site', args: { url: str(pr.url, 300) } });
+    if (/search console|\bgsc\b|striking distance|what should (?:i|we|you) write|what (?:should|to) write|top (?:queries|keywords|pages)|my (?:search )?(?:traffic|clicks|impressions)|impressions? (?:are|went|dropped|down)|(?:pages?|queries) (?:losing|lost)/i.test(last)) auto.push({ name: 'search_console', args: {} });
     let content = '', model = ''; const used: { name: string; args?: unknown }[] = []; const sources: Source[] = []; let extra = '';
     if (!auto.length) ({ content, model } = await ask(''));
     for (let round = 0; round < 2; round++) {

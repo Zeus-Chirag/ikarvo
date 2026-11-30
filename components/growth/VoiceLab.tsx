@@ -64,7 +64,7 @@ export default function VoiceLab() {
       <label className="label">Current headline<input className="input" value={headline} onChange={e => setHeadline(e.target.value)} /></label>
       <label className="label">Placement<input className="input" value={placement} onChange={e => setPlacement(e.target.value)} /></label>
       <button className="btn wide" disabled={!!busy || headline.trim().length < 4} onClick={ab}>{busy === 'ab' ? <><span className="spin" />Writing variants…</> : 'Write 6 test variants'}</button>
-      {!status.ai.ok && <p className="small muted">AI variants are coming soon to this workspace: the readability check above still works and its results are saved with the run.</p>}
+      {!status.ai.ok && <p className="small muted">AI variants need a provider key. The readability check above still works and its results are saved with the run.</p>}
       {!!error && !busy && <button className="btn ghost sm" onClick={v ? ab : check}>{v ? 'Try the headline variants again' : 'Try the voice check again'}</button>}
       <AiErrorNote error={error} onClose={() => setError(null)} />
     </section>

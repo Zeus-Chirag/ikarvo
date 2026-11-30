@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Icon from '../Icon';
-import { useWs, ErrorNote, Pill, FromNote, Acts } from '../ws';
+import { useWs, Pill, FromNote, Acts } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { api, download, fmtDate } from '@/lib/client/api';
 import type { Doc } from '@/lib/client/store';
 import { mdToHtml } from '@/lib/markdown';
@@ -13,12 +14,12 @@ export default function Articles() {
   const { store, toast, status, handoff, take, act } = useWs(); const [from, setFrom] = useState(''); const { brand } = useBrand();
   const [topic, setTopic] = useState(''); const [angle, setAngle] = useState(''); const [words, setWords] = useState(1200);
   const [list, setList] = useState<Doc<Article>[]>([]); const [cur, setCur] = useState<Doc<Article> | null>(null);
-  const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null); const [notes, setNotes] = useState<string[]>([]); const [repo, setRepo] = useState(''); const [dir, setDir] = useState('content/blog'); const [view, setView] = useState<'read' | 'md'>('read');
+  const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null); const [errFrom, setErrFrom] = useState<'write' | 'publish' | null>(null); const [notes, setNotes] = useState<string[]>([]); const [repo, setRepo] = useState(''); const [dir, setDir] = useState('content/blog'); const [view, setView] = useState<'read' | 'md'>('read');
   useEffect(() => { store.list<Article>('articles').then(l => { setList(l); setCur(l[0] ?? null); }).catch(() => {}); }, [store]);
 
   useEffect(() => { if (handoff?.kind !== 'article') return; const h = take('article'); if (h) { setFrom(h.from); setTopic(h.topic); setAngle(h.angle ?? ''); } }, [handoff, take]);
   async function write() {
-    setBusy('write'); setError(null);
+    setBusy('write'); setError(null); setErrFrom('write');
     try {
       const r = await api<{ result: Article; notes?: string[] }>('/api/growth/article', { topic, angle, words, brief: briefFor(brand, 'articles') });
       setNotes(r.notes ?? []);
@@ -35,7 +36,7 @@ export default function Articles() {
   function framerCsv(a: Article) { if (!a.markdown) { toast('No article body to export yet'); return; } const q = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     download(`${a.slug || 'article'}-framer.csv`, ['Title,Slug,Meta Description,Keyword,Date,Content', [a.title, a.slug, a.metaDescription, a.keyword, new Date().toISOString().slice(0, 10), mdToHtml(a.markdown)].map(q).join(',')].join('\n'), 'text/csv'); toast('CSV ready: import it into a Framer CMS collection'); }
   async function publish(where: string) {
-    if (!cur) return;
+    if (!cur) return; setErrFrom('publish');
     if (!cur.data.markdown) { setError(new Error('This draft has no article body yet, so there is nothing to publish. Write the article again first.')); return; }
     if (where === 'github' && !repo) { setError(new Error('Enter the GitHub repository (owner/name) before committing.')); return; }
     setBusy(where); setError(null);
@@ -56,10 +57,9 @@ export default function Articles() {
       <label className="label">Angle (optional)<input className="input" value={angle} onChange={e => setAngle(e.target.value)} placeholder="Opinionated guide from someone who's done it" /></label>
       <label className="label">Length · {words} words<input type="range" min={600} max={2500} step={100} value={words} onChange={e => setWords(Number(e.target.value))} /></label>
       <button className="btn primary wide" disabled={!!busy || topic.trim().length < 4} onClick={write}>{busy === 'write' ? <><span className="spin" />Writing draft…</> : 'Write article draft'}</button>
-      {!status.ai.ok && <p className="small muted">AI article writing is coming soon.</p>}
-      <ErrorNote error={error} onClose={() => setError(null)} />
+      {!status.ai.ok && <p className="small muted">AI writing is not set up on this deployment yet. The draft library and Markdown export still work.</p>}
+      <AiErrorNote error={error} onClose={() => setError(null)} onRetry={errFrom === 'write' ? write : undefined} busy={!!busy} retryLabel="Try again" />
       {!!notes.length && <p className="small muted">Repaired before saving: {notes.join(' · ')}</p>}
-      {!!error && <button className="btn sm" disabled={!!busy || topic.trim().length < 4} onClick={write}>Try again</button>}
       {!!list.length && <><div className="divider" /><span className="label">Drafts</span>{list.map(a => <button key={a.id} className={`starter ${cur?.id === a.id ? 'sel' : ''}`} onClick={() => setCur(a)}><span>{a.title}</span><span className="small muted">{fmtDate(a.updated_at)}</span></button>)}</>}
     </section>
     <section className="docs">
@@ -79,7 +79,7 @@ export default function Articles() {
         <span className="label">Publish</span>
         <div className="pub"><div><div className="row between"><b>CMS draft</b><Pill ok={!!cms[target]?.ok}>{cms[target]?.ok ? 'Configured' : 'Not configured'}</Pill></div>
           <select className="input" value={target} onChange={e => setTarget(e.target.value)}>{Object.entries(cms).map(([k, c]) => <option key={k} value={k}>{c.label}{c.ok ? '' : ' (not set up)'}</option>)}</select>
-          <p className="small muted">Always creates a <b>draft</b> for review in {cms[target]?.label ?? 'your CMS'}.{!cms[target]?.ok && cms[target] ? ' Publishing to this CMS is coming soon.' : ''}</p>
+          <p className="small muted">Always creates a <b>draft</b> for review in {cms[target]?.label ?? 'your CMS'}.{!cms[target]?.ok && cms[target] ? <> This CMS is not connected yet, so drafts cannot be sent to it. <a className="link" href="/app?view=integrations">Connect it in Integrations</a>.</> : ''}</p>
           <div className="row"><button className="btn sm" disabled={!!busy || !cur.data.markdown} onClick={() => publish(target)}>{busy === target ? 'Sending…' : 'Send as draft'}</button><button className="btn ghost sm" title="Framer has no publishing API; import this CSV into a CMS collection" onClick={() => framerCsv(cur.data)}>Framer CSV</button></div></div>
           <div><div className="row between"><b>GitHub</b><Pill ok={status.github.ok}>{status.github.ok ? 'Available' : 'Not configured'}</Pill></div><div className="two"><input className="input" placeholder="owner/site-repo" value={repo} onChange={e => setRepo(e.target.value)} /><input className="input" value={dir} onChange={e => setDir(e.target.value)} /></div><button className="btn sm" disabled={!!busy || !repo || !cur.data.markdown} onClick={() => publish('github')}>{busy === 'github' ? 'Committing…' : 'Commit Markdown'}</button></div></div>
         {cur.data.published?.map((p, i) => <p key={i} className="small"><Icon name="check" size={12} /> {p.where}: <a className="link" href={p.url} target="_blank" rel="noreferrer">{p.url}</a></p>)}

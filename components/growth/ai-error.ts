@@ -107,6 +107,19 @@ export function describeAiError(err: unknown): AiErrorInfo {
     };
   }
 
+  // 6b) The provider answered, but the document was cut off or failed validation: retry is the fix.
+  //     502 is what the growth routes return for an unrepairable model answer (ShapeError), never a crash.
+  if (status === 502 || /could not finish|cut off|incomplete|came back incomplete|did not match the schema|complete document|return (only )?(one |valid )?(complete )?json|truncated/i.test(low)) {
+    return {
+      kind: 'shape',
+      title: 'The AI answer came back incomplete',
+      message: 'Nothing was saved — please try again. If it keeps happening, shorten the input (fewer words, fewer items).',
+      hint: 'You can retry in a moment. Nothing was charged.',
+      retryable: true,
+      detail: message || undefined,
+    };
+  }
+
   // 7) Last resort: still friendly, still retryable, and never the raw boundary wording.
   return {
     kind: 'unknown',

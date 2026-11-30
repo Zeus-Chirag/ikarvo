@@ -36,7 +36,14 @@ export default function Community() {
   const [threads, setThreads] = useState<Thread[] | null>(null); const [sources, setSources] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null); const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [onlyIntent, setOnlyIntent] = useState(false);
+  const [saved, setSaved] = useState<{ id: string; thread: Thread; draft: Draft }[]>([]);
   useEffect(() => { if (brand?.docs && !query) setQuery((brand.docs.keywords ?? [])[0]?.keyword || brand.docs.product?.category || ''); }, [brand, query]);
+  // Saved replies live in the store; without this they vanished on reload even though they were persisted.
+  useEffect(() => { store.list<{ thread: Thread; draft: Draft }>('threads').then(l => {
+    const ok = l.map(d => ({ id: d.id, thread: normThreads([d.data.thread])[0], draft: normDraft(d.data.draft) })).filter(x => x.thread && x.draft.reply);
+    setSaved(ok);
+  }).catch(() => {}); }, [store]);
+  const copySaved = (reply: string) => navigator.clipboard.writeText(reply).then(() => toast('Reply copied'), () => toast('Could not copy', 'err'));
 
   async function search() { setBusy('search'); setError(null); try { const r = await api<{ threads: unknown; sources: unknown }>('/api/growth/community', { query, days, subreddits: cachedSettings().agents?.reddit?.subreddits ?? [] }); setThreads(normThreads(r.threads)); setSources(normSources(r.sources)); } catch (e) { setError(e); } finally { setBusy(''); } }
   async function draft(t: Thread) {
@@ -54,10 +61,13 @@ export default function Community() {
         {threads && <label className="small row"><input type="checkbox" checked={onlyIntent} onChange={e => setOnlyIntent(e.target.checked)} />Only buying-intent threads</label>}</div>
       {Object.entries(sources).filter(([, v]) => !v.startsWith('ok')).map(([k, v]) => <p key={k} className="small muted">One source is unavailable, so results may be incomplete. {v}</p>)}
       {!!error && !busy && <button className="btn ghost sm" onClick={search} disabled={!query}>Try the search again</button>}
-      <AiErrorNote error={error} onClose={() => setError(null)} />
+      <AiErrorNote error={error} onClose={() => setError(null)} onRetry={search} busy={busy === 'search'} retryLabel="Try the search again" />
       <p className="small muted">Searches public Hacker News and Reddit. Replies are drafts. Nothing is ever posted for you; open the thread and reply as yourself.{!brand?.docs && ' Write a strategy brief first for on-brand drafts.'}</p>
     </section>
     {threads && !shown.length && <div className="blank"><h3>No matching threads</h3><p>{threads.length ? 'None of the results had buying intent. Untick the filter to see all of them.' : 'Nothing came back for this query. Try broader words, a competitor name, or a longer time window.'}</p></div>}
+    {!!saved.length && <section className="docs"><h2 className="h2">Saved replies</h2><p className="small muted">Drafts you saved earlier. They survive a reload and nothing was posted.</p>
+      {saved.slice(0, 10).map(s => <article key={s.id} className="card"><div className="row between"><span className="chip">{s.thread.community || s.thread.source}</span><button className="btn ghost sm" onClick={() => copySaved(s.draft.reply)}>Copy</button></div><h3>{s.thread.title}</h3>{s.thread.url && <a className="small link" href={s.thread.url} target="_blank" rel="noreferrer">Open the thread</a>}<p className="pre">{s.draft.reply}</p></article>)}
+    </section>}
     <div className="threads">{shown.map(t => <article key={t.id} className="card thread">
       <div className="row between"><div className="row"><span className="chip">{t.community || t.source}</span>{t.intent && <span className="chip hot">buying intent</span>}<span className="small muted">{ago(t.createdAt)} · {t.score} pts · {t.comments} comments</span></div>
         {t.url ? <a className="btn ghost sm" href={t.url} target="_blank" rel="noreferrer">Open<Icon name="arrow" size={13} /></a> : <span className="small muted">No link returned</span>}</div>

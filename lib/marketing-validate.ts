@@ -569,7 +569,16 @@ export async function generateSocialCalendar(o: GenerateDeps & { days: number; s
   }
   const final = normSocial({ posts }, days);
   if (final.ok) return { ok: true, value: final.value, notes: [...notes, ...final.notes], model: first.model };
-  return socialFailure(days, final.value.posts.length, final.issues.join(' '));
+  // A real, usable calendar is still an artifact: never throw a few good posts away as a 422. Accept the
+  // shortfall (down to the absolute floor of 3), label it, and let the user rerun to fill the rest.
+  const finalPosts = final.value.posts;
+  if (finalPosts.length >= Math.min(3, min)) {
+    return {
+      ok: true, degraded: true, value: { posts: finalPosts }, model: first.model,
+      notes: [...notes, ...final.notes, `Only ${finalPosts.length} posts came back for a ${days}-day plan (a full plan asks for ${min}). They are in your calendar — run it again to fill the remaining days, or write the gaps in the composer.`],
+    };
+  }
+  return socialFailure(days, finalPosts.length, final.issues.join(' '));
 }
 
 type ListingTopUpShape = { tagline: string; description: string; faq: { q: string; a: string }[]; topics: string[]; features: string[]; firstComment: string };

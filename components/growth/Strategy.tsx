@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import Icon from '../Icon';
-import { useWs, ErrorNote, Acts } from '../ws';
+import { useWs, Acts } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { fixPagePrompt, routeTask, createPlan, planTotal, planDone, weekProgress, planProblems, taskKey } from './actions';
 import { briefFor, docsGaps, safeDocs, useBrand, type Brand, type PlanWeek } from './useBrand';
 import { api, download } from '@/lib/client/api';
@@ -73,7 +74,7 @@ function toCsv(b: Brand, plan: PlanWeek[]) {
 export default function Strategy() {
   const { toast, status, act } = useWs(); const { brand, save, loading } = useBrand();
   const [url, setUrl] = useState(''); const [notes, setNotes] = useState('');
-  const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null); const [last, setLast] = useState<'audit' | 'brief' | 'plan' | null>(null);
   useEffect(() => { if (brand) { setUrl(brand.url); setNotes(brand.notes); } }, [brand]);
   const d = useMemo(() => safeDocs(brand?.docs), [brand?.docs]);
   const a = brand?.audit;
@@ -84,12 +85,12 @@ export default function Strategy() {
   const problems = useMemo(() => planProblems(plan), [plan]);
 
   async function audit() {
-    setBusy('audit'); setError(null);
+    setBusy('audit'); setError(null); setLast('audit');
     try { const r = await api<AuditRes>('/api/growth/audit', { url }); await save({ ...(brand ?? {}), url: r.url, notes, audit: { score: r.score, checks: r.checks, page: r.page, at: new Date().toISOString() } }, r.page.title || r.url); toast(`Audit complete · score ${r.score}`); }
     catch (e) { setError(e); } finally { setBusy(''); }
   }
   async function write() {
-    if (!brand?.audit) return; setBusy('brief'); setError(null);
+    if (!brand?.audit) return; setBusy('brief'); setError(null); setLast('brief');
     try {
       const r = await api<{ result: Brand['docs'] }>('/api/growth/brief', { url: brand.url, title: brand.audit.page.title, description: brand.audit.page.description, pageText: brand.audit.page.text, notes });
       await save({ ...brand, notes, docs: r.result, done: [], docsAt: new Date().toISOString() });
@@ -97,7 +98,7 @@ export default function Strategy() {
     } catch (e) { setError(e); } finally { setBusy(''); }
   }
   async function regenPlan() {
-    if (!brand || !brand.docs) return; setBusy('plan'); setError(null);
+    if (!brand || !brand.docs) return; setBusy('plan'); setError(null); setLast('plan');
     try {
       const next = await createPlan(brand, notes);
       await save({ ...brand, notes, docs: { ...brand.docs, plan: next }, done: [], docsAt: brand.docsAt ?? new Date().toISOString() });
@@ -114,7 +115,7 @@ export default function Strategy() {
       <div className="url-row"><input className="input" placeholder="yourproduct.com" value={url} onChange={e => setUrl(e.target.value)} onKeyDown={e => e.key === 'Enter' && url && audit()} />
         <button className="btn primary" disabled={!url || !!busy} onClick={audit}>{busy === 'audit' ? <><span className="spin" />Reading site…</> : a ? 'Re-audit' : 'Analyze site'}</button></div>
       <label className="label">Notes for the strategist (optional)<textarea rows={2} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Who it's for, pricing, what makes it different, what you've tried…" /></label>
-      <ErrorNote error={error} onClose={() => setError(null)} />
+      <AiErrorNote error={error} onClose={() => setError(null)} onRetry={last === 'plan' ? regenPlan : last === 'brief' ? write : last === 'audit' ? audit : undefined} busy={!!busy} retryLabel="Try again" />
       {loading ? null : !a ? <p className="small muted">The audit fetches your page plus robots.txt, sitemap.xml and llms.txt, then scores search and AI-assistant readiness. It needs no API key.</p> : <>
         <div className="audit-head"><div className={`score s${a.score >= 80 ? 'hi' : a.score >= 55 ? 'mid' : 'lo'}`}><b>{a.score}</b><span>/100</span></div>
           <div><h3>{a.page.title || brand?.url}</h3><p className="small muted">{a.page.description || 'No meta description'} · {a.page.wordCount} words · {fails.length} issues</p></div></div>
@@ -123,7 +124,7 @@ export default function Strategy() {
           ['Fix these in Build Studio', () => act({ kind: 'build', title: `${a.page.title || 'Homepage'} (fixed)`.slice(0, 60), prompt: fixPagePrompt({ url: brand!.url, title: a.page.title, description: a.page.description, h1: a.page.h1, text: a.page.text, issues: fails.map(c => ({ severity: c.status, message: `${c.label}: ${c.detail}` })), brief: briefFor(brand) }), from: 'Site audit' })],
           ['Open SEO fix PR', () => act({ kind: 'tab', tab: 'crawl', from: 'Site audit' })]]} /></div>}
         <button className="btn primary wide" disabled={!!busy} onClick={write}>{busy === 'brief' ? <><span className="spin" />Writing strategy brief…</> : d ? 'Rewrite strategy brief' : 'Write strategy brief + 30-day plan'}</button>
-        {!status.ai.ok && <p className="small muted">The AI brief (product, positioning, competitors, voice, keywords, 30-day plan) is coming soon.</p>}
+        {!status.ai.ok && <p className="small muted">The AI brief (product, positioning, competitors, voice, keywords, 30-day plan) needs a provider key. Add one in Integrations to turn it on.</p>}
       </>}
     </section>
 

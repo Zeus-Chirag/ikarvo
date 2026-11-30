@@ -4,76 +4,244 @@ import Icon from './Icon';
 import { useWs, ErrorNote } from './ws';
 import { api } from '@/lib/client/api';
 import MetaConnect from './meta/MetaConnect';
+import { DEFAULT_ASK, SETUP_PRIORITY, setupOf, type Setup } from '@/lib/setup';
 
 type F = { ok: boolean; label: string; missing: string[]; note?: string };
 type M = { label: string; missing: string[] };
-type S = { preview: boolean; features: Record<string, F>; warn: Record<string, string>;
+type Check = { provider: string; ok: boolean; account: string | null; detail: string; ms: number; missing?: string[]; notConnected?: boolean; upstreamStatus?: number };
+type S = {
+  preview: boolean; features: Record<string, F>; warn: Record<string, string>;
   connections: { github: { configured: boolean; connected: boolean; login: string | null }; vercel: { configured: boolean; connected: boolean; source: string | null }; google: { configured: boolean; connected: boolean; youtube: boolean; error?: string } };
-  publishers: { social: Record<string, M & { ok: boolean }>; cms: Record<string, M & { ok: boolean }> }; notify: Record<string, M>; video: Record<string, M>; avatar: Record<string, M>; tts: Record<string, M>; pagespeed: { keyed: boolean } };
-type Row = { name: string; what: string; missing: string[]; connected?: boolean | null; state?: string; warn?: string; action?: ReactNode };
+  publishers: { social: Record<string, M & { ok: boolean }>; cms: Record<string, M & { ok: boolean }> };
+  notify: Record<string, M>; video: Record<string, M>; avatar: Record<string, M>; tts: Record<string, M>; pagespeed: { keyed: boolean };
+  setup: { missing: Record<string, string[]>; hints: Record<string, string>; checks: Record<string, Check>; testable: string[]; configured: Record<string, boolean> };
+};
+type PillState = 'connected' | 'configured' | 'needs_keys';
+type Row = {
+  id: string; name: string; what: string; missing?: string[];
+  /** true = credential stored, false = provider configured but nothing connected yet, null/undefined = not applicable. */
+  connected?: boolean | null;
+  /** Account or engine label for a configured row (e.g. "Serper · Google results"). */
+  hint?: string; warn?: string;
+  configure?: ReactNode; extra?: ReactNode;
+};
+type Verified = { account: string | null; at: number };
 
-function Status({ r }: { r: Row }) {
-  const ok = !r.missing.length; const label = !ok ? 'Not configured' : r.connected === false ? 'Not connected' : r.connected ? (r.state ?? 'Connected') : (r.state ?? 'Ready');
-  return <span className={`pill ${!ok ? 'off' : r.connected === false ? 'warn' : r.warn ? 'warn' : 'on'}`}>{label}</span>;
+const LS_KEY = 'kx_verified_v1';
+const ago = (ts: number) => {
+  const s = Math.max(1, Math.round((Date.now() - ts) / 1000));
+  if (s < 90) return 'just now';
+  const m = Math.round(s / 60); if (m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60); if (h < 24) return `${h}h ago`;
+  return `${Math.round(h / 24)}d ago`;
+};
+
+function pillOf(r: Row, check?: Check): { state: PillState; label: string; cls: string } {
+  if (check?.ok) return { state: 'connected', label: 'Connected', cls: 'on' };
+  if ((r.missing ?? []).length) return { state: 'needs_keys', label: 'Needs keys', cls: 'off' };
+  // A configured provider whose credential exists is not green until a call proves it.
+  return { state: 'configured', label: r.connected === false ? 'Configured' : 'Configured', cls: 'warn' };
 }
-function Section({ title, sub, rows }: { title: string; sub?: string; rows: Row[] }) {
-  return <section className="int-sec"><div className="int-head"><h2 className="h2">{title}</h2>{sub && <p className="small muted">{sub}</p>}<span className="small muted">{rows.filter(r => !r.missing.length).length}/{rows.length} ready</span></div>
-    <div className="int-rows">{rows.map(r => <div key={r.name} className="int-row"><div><b>{r.name}</b><p className="small muted">{r.what}</p>
-      {!!r.missing.length && <div className="envs"><span className="chip">Add keys to enable</span></div>}{r.warn && !r.missing.length && <p className="small warn-text">⚠ {r.warn}</p>}</div>
-      <Status r={r} /><div className="int-act">{r.action}</div></div>)}</div></section>;
-}
+
+const checklistText = (st: Setup) => [
+  `# ${st.consoleLabel}`,
+  st.console, '',
+  'Environment variables to add in Vercel → Settings → Environment Variables, then redeploy:',
+  ...st.env.map(k => `${k}=`), '',
+  'Steps:',
+  ...st.steps.map((s, i) => `${i + 1}. ${s}`), '',
+  `Cost: ${st.tier}`, '',
+  `Who can add them: ${st.ask ?? DEFAULT_ASK}`,
+].join('\n');
 
 export default function Integrations() {
-  const { toast } = useWs(); const [s, setS] = useState<S | null>(null); const [error, setError] = useState<unknown>(null); const [busy, setBusy] = useState('');
+  const { toast } = useWs();
+  const [s, setS] = useState<S | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState('');
+  const [tests, setTests] = useState<Record<string, Check>>({});
+  const [verified, setVerified] = useState<Record<string, Verified>>({});
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [copied, setCopied] = useState('');
+
   const load = () => fetch('/api/integrations', { cache: 'no-store' }).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j?.error || 'Could not load integrations.'); setS(j); }).catch(setError);
-  useEffect(() => { load(); const q = new URLSearchParams(location.search);
-    if (q.get('connected')) toast(`${q.get('connected')} connected`); if (q.get('error')) toast(`Connection failed (${q.get('error')})`, 'err'); }, [toast]);
+  useEffect(() => {
+    load();
+    try { setVerified(JSON.parse(localStorage.getItem(LS_KEY) || '{}') as Record<string, Verified>); } catch { /* no cache */ }
+    const q = new URLSearchParams(location.search);
+    if (q.get('connected')) toast(`${q.get('connected')} connected`); if (q.get('error')) toast(`Connection failed (${q.get('error')})`, 'err');
+  }, [toast]);
+
+  useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(''), 1600); return () => clearTimeout(t); }, [copied]);
+
+  const copy = async (label: string, text: string) => {
+    try { await navigator.clipboard.writeText(text); setCopied(label); toast('Copied'); }
+    catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); setCopied(label); } finally { ta.remove(); } }
+  };
+  const saveVerified = (provider: string, v: Verified) => {
+    setVerified(prev => { const next = { ...prev, [provider]: v }; try { localStorage.setItem(LS_KEY, JSON.stringify(next)); } catch { /* quota */ } return next; });
+  };
+  const forgetVerified = (provider: string) => {
+    setVerified(prev => { const next = { ...prev }; delete next[provider]; try { localStorage.setItem(LS_KEY, JSON.stringify(next)); } catch { /* quota */ } return next; });
+  };
+
   const disconnect = async (p: string) => { setBusy(p); try { const r = await api<{ revoked?: boolean }>(`/api/${p}/disconnect`, {}); toast(`${p} disconnected${r.revoked ? ' and access revoked' : ''}`); load(); } catch (e) { setError(e); } finally { setBusy(''); } };
-  const test = async (c: string) => { setBusy(c); try { await api('/api/notify/test', { channel: c }); toast(`Test message sent to ${c}`); } catch (e) { setError(e); } finally { setBusy(''); } };
+  const sendTest = async (c: string) => { setBusy(c); try { await api('/api/notify/test', { channel: c }); toast(`Test message sent to ${c}`); } catch (e) { setError(e); } finally { setBusy(''); } };
+
   if (!s) return <div className="page"><header className="page-head"><div><span className="kicker">Connections</span><h1>Integrations</h1></div></header>{error ? <div><ErrorNote error={error} /><button className="btn sm" onClick={() => { setError(null); setS(null); load(); }}>Retry</button></div> : <div className="int-skel" aria-busy="true" aria-label="Checking every integration">{[0, 1, 2, 3, 4].map(i => <span key={i} className="sk" style={{ height: 64, borderRadius: 12 }} />)}<p className="small muted"><span className="spin" /> Checking every integration…</p></div>}</div>;
-  const f = s.features; const c = s.connections; const m = (x?: { missing: string[] }) => x?.missing ?? [];
+
+  const f = s.features; const c = s.connections;
+  const miss = (id: string) => s.setup.missing[id] ?? [];
+  const provOf = (id: string) => setupOf(id)?.provider ?? id;
+  const checkFor = (id: string): Check | undefined => tests[provOf(id)] ?? s.setup.checks[provOf(id)];
   const btn = (href: string, label: string) => <a className="btn sm" href={href}>{label}</a>;
-  const off = (p: string) => <button className="btn ghost sm" disabled={busy === p} onClick={() => disconnect(p)}>Disconnect</button>;
-  const all = [...Object.values(f).filter(x => typeof x === 'object')];
-  const ready = all.filter(x => x.ok).length;
+  const ghost = (p: string, label: string, onClick: () => void) => <button className="btn ghost sm" disabled={busy === p} onClick={onClick}>{busy === p ? 'Working…' : label}</button>;
+  const off = (p: string) => ghost(p, 'Disconnect', () => disconnect(p));
+
+  const runTest = async (r: Row) => {
+    const provider = provOf(r.id); setBusy(provider);
+    try {
+      const res = await api<Check>('/api/integrations/test', { provider });
+      setTests(t => ({ ...t, [provider]: res }));
+      if (res.ok) { saveVerified(provider, { account: res.account, at: Date.now() }); toast(`${r.name}: ${res.account ?? 'verified'}`); }
+      else { forgetVerified(provider); if (res.notConnected) toast(`${r.name} is configured but not connected yet.`, 'err'); else toast(`${r.name}: ${res.detail || 'health check failed'}`, 'err'); }
+    } catch (e) { setError(e); } finally { setBusy(''); }
+  };
+
+  const rows: Record<string, Row> = {};
+  const add = (r: Row) => { rows[r.id] = r; return r; };
+
+  add({ id: 'github', name: 'GitHub', what: 'Push apps to repos you own, commit articles and open SEO fix pull requests.', missing: miss('github'), connected: f.github.ok ? c.github.connected : null,
+    configure: f.github.ok && !c.github.connected ? btn('/api/github/connect', 'Connect') : null, extra: c.github.connected ? off('github') : null });
+  add({ id: 'vercel', name: 'Vercel', what: 'Deploy your apps to your own Vercel account and get a live URL.', missing: miss('vercel'), connected: f.vercel.ok ? c.vercel.connected : null,
+    hint: c.vercel.source === 'env' ? 'Server token (single-owner mode)' : undefined,
+    configure: f.vercel.ok && !c.vercel.connected ? btn('/api/vercel/connect', 'Connect') : null, extra: c.vercel.connected && c.vercel.source === 'oauth' ? off('vercel') : null });
+  add({ id: 'ai', name: 'AI generation', what: 'Writes apps, ads, strategy, posts and articles. Availability comes from aiProvider(); no fixed key name is required.', missing: miss('ai'), hint: s.setup.hints.ai });
+  add({ id: 'stripe', name: 'Stripe', what: 'Secure checkout and self-serve billing for paid plans.', missing: miss('stripe'), hint: f.stripe.ok ? 'Live keys present' : undefined, extra: <a className="btn ghost sm" href="/app?view=billing">Billing</a> });
+  add({ id: 'google', name: 'Google Search Console + GA4', what: 'Read-only OAuth (webmasters.readonly, analytics.readonly). The refresh token is sealed and refreshed per request; revoked on disconnect.', missing: miss('google'),
+    connected: f.google.ok ? c.google.connected : null, warn: c.google.error,
+    configure: f.google.ok && !c.google.connected ? btn('/api/google/connect?back=integrations', 'Connect') : null,
+    extra: c.google.connected ? <>{off('google')}<a className="btn ghost sm" href="/app?view=marketing&tab=analytics">Open</a></> : null });
+  add({ id: 'youtubeUpload', name: 'YouTube upload', what: 'Adds youtube.upload to the same Google grant (incremental consent). Unaudited apps upload as private.', missing: miss('youtubeUpload'),
+    connected: f.google.ok ? c.google.youtube : null, hint: c.google.youtube ? 'youtube.upload scope granted' : undefined,
+    configure: f.google.ok && !c.google.youtube ? btn('/api/google/connect?youtube=1&back=integrations', c.google.connected ? 'Add YouTube' : 'Connect') : null });
+  add({ id: 'pagespeed', name: 'PageSpeed Insights', what: 'Lighthouse scores. Works without a key at low volume; a key avoids shared-quota 429s.', missing: [], hint: s.pagespeed.keyed ? 'Own API key' : 'Shared quota (no key)' });
+  add({ id: 'grounded', name: 'Search-grounded answers', what: 'Perplexity Sonar or OpenRouter :online for AI-visibility checks.', missing: miss('grounded'), hint: f.grounded.note });
+  add({ id: 'search', name: 'Web search', what: 'Brave or Serper, for competitors and backlinks.', missing: miss('search'), hint: s.setup.hints.search });
+  add({ id: 'youtubeSearch', name: 'YouTube Data API', what: 'Creator search with subscriber counts.', missing: miss('youtubeSearch'), hint: 'API key (no OAuth needed)' });
+  add({ id: 'xsearch', name: 'X recent search', what: 'Creator search on X (app bearer token).', missing: miss('xsearch'), hint: 'App-only bearer token' });
+  add({ id: 'reddit', name: 'Reddit', what: 'OAuth app-only search; optional because anonymous search is often blocked.', missing: miss('reddit'), hint: 'Anonymous search (optional OAuth client)' });
+  add({ id: 'media', name: 'Replicate / fal footage', what: 'AI b-roll images and clips (no lip-sync).', missing: miss('media'), hint: s.setup.hints.media });
+
+  Object.entries(s.avatar).forEach(([k, a]) => add({ id: `avatar:${k}`, name: a.label, what: k === 'heygen' ? 'Lip-synced avatar video, API v3 (/v3/videos).' : k === 'synthesia' ? 'Lip-synced presenter video.' : 'Lip-synced creator video (/api/lipsyncs/).', missing: miss(`avatar:${k}`) }));
+  Object.entries(s.tts).forEach(([k, a]) => add({ id: `tts:${k}`, name: a.label, what: k === 'elevenlabs' ? 'Voiceover with word timings → exact captions.' : k === 'gemini' ? 'Free voice option; captions are estimated from the script.' : 'Voiceover (gpt-4o-mini-tts). Captions are estimated from the script.', missing: miss(`tts:${k}`) }));
+
+  Object.entries(s.video).forEach(([k, a]) => add({ id: `video:${k}`, name: a.label, missing: miss(`video:${k}`),
+    what: k === 'meta_page' ? 'Graph API /{page}/videos, unpublished by default.' : k === 'meta_ads' ? 'Graph API /act_{id}/advideos → use in Ads Manager.' : k === 'tiktok' ? 'Content Posting API inbox upload (video.upload scope). Tokens auto-refresh with a refresh token.' : 'Resumable upload (videos.insert).',
+    connected: k === 'youtube' && !miss(`video:youtube`).length ? c.google.youtube : null, warn: k === 'tiktok' ? s.warn.tiktok : undefined }));
+  Object.entries(s.publishers.social).forEach(([k, p]) => add({ id: `social:${k}`, name: p.label, missing: miss(`social:${k}`),
+    what: k === 'x' ? 'POST /2/tweets (OAuth 1.0a keys or OAuth 2.0 token).' : k === 'linkedin' ? 'Posts API (LinkedIn-Version 202610).' : k === 'tiktok' ? 'Direct post from a verified URL (unaudited apps: SELF_ONLY).' : k === 'instagram' ? 'Content publishing (image container → publish).' : k === 'threads' ? 'Threads API container → publish.' : k === 'bluesky' ? 'AT Protocol app password.' : 'Graph API page feed.',
+    hint: s.setup.hints[`social:${k}`] ?? s.setup.hints[k], warn: s.warn[k] ?? (k === 'linkedin' ? s.warn.linkedinVersion : undefined) }));
+  Object.entries(s.publishers.cms).forEach(([k, p]) => add({ id: `cms:${k}`, name: p.label, what: 'Draft created through the official API.', missing: miss(`cms:${k}`), warn: s.warn[k] }));
+  Object.entries(s.notify).forEach(([k, n]) => add({ id: `notify:${k}`, name: n.label, missing: miss(`notify:${k}`),
+    what: k === 'telegram' ? 'Bot API sendMessage to your chat: daily digest + test.' : 'Cloud API text message (24h customer-service window applies; use a template outside it).',
+    extra: !miss(`notify:${k}`).length ? ghost(k, 'Send test', () => sendTest(k)) : null }));
+
+  const allRows = Object.values(rows);
+  const pillFor = (r: Row) => pillOf(r, checkFor(r.id));
+  const connectedRows = allRows.filter(r => pillFor(r).state === 'connected');
+  const needKeys = allRows.filter(r => pillFor(r).state === 'needs_keys');
+  const next = SETUP_PRIORITY.map(id => rows[id]).find(r => r && pillFor(r).state !== 'connected') ?? allRows.find(r => pillFor(r).state !== 'connected');
+
+  const focus = (id: string) => { setOpen(o => ({ ...o, [id]: true })); document.getElementById(`int-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+
+  const rowView = (r: Row) => {
+    const st = setupOf(r.id);
+    const provider = provOf(r.id);
+    const check = checkFor(r.id);
+    const pill = pillFor(r);
+    const isOpen = !!open[r.id];
+    const canTest = !!st && s.setup.testable.includes(provider) && (r.missing ?? []).length === 0 && r.connected !== false;
+    const failure = check && !check.ok && !check.notConnected ? check.detail : '';
+    const live = check?.ok ? { account: check.account, at: null as number | null, detail: check.detail } : (verified[provider] ? { ...verified[provider], detail: '' } : null);
+    return <div key={r.id} id={`int-${r.id}`} className="int-row" style={{ alignItems: 'start' }}>
+      <div style={{ minWidth: 0 }}>
+        <b>{r.name}</b>
+        <p className="small muted">{r.what}</p>
+        {r.hint && <p className="small muted">{r.hint}</p>}
+        {!!(r.missing ?? []).length && st && <div className="envs">
+          {(r.missing ?? []).map(k => <button key={k} type="button" className="chip" style={{ cursor: 'pointer' }} title={`Copy ${k}`} onClick={() => copy(k, k)}>{copied === k ? '✓ ' : ''}{k}</button>)}
+          <a className="chip" href={st.console} target="_blank" rel="noreferrer" title={st.consoleLabel} style={{ textDecoration: 'none' }}><Icon name="doc" size={11} /> Open console</a>
+        </div>}
+        {!!failure && <p className="small warn-text">⚠ {failure}</p>}
+        {!!r.warn && <p className="small warn-text">⚠ {r.warn}</p>}
+        {live && <p className="small muted"><Icon name="check" size={11} /> Verified {live.at ? ago(live.at) : 'just now'} · {live.account ?? 'connected'}{live.detail ? ` · ${live.detail}` : ''}</p>}
+        {st && <button type="button" className="btn ghost sm" style={{ marginTop: 8 }} aria-expanded={isOpen} onClick={() => setOpen(o => ({ ...o, [r.id]: !o[r.id] }))}>
+          <Icon name="settings" size={12} /> {isOpen ? 'Hide setup' : (r.missing ?? []).length ? 'How to enable' : 'Setup & test history'}
+        </button>}
+      </div>
+      <div><span className={`pill ${pill.cls}`}><i />{pill.label}</span></div>
+      <div className="int-act">
+        {r.configure}
+        {canTest && <button type="button" className="btn ghost sm" disabled={busy === provider} onClick={() => runTest(r)}><Icon name="bolt" size={12} /> {busy === provider ? 'Testing…' : 'Test'}</button>}
+        {r.extra}
+      </div>
+      {isOpen && st && <div style={{ gridColumn: '1 / -1', borderTop: '1px dashed var(--line)', paddingTop: 12, display: 'grid', gap: 8, minWidth: 0 }}>
+        <p className="small muted">{st.consoleLabel} · {st.tier}</p>
+        <ol className="small" style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>{st.steps.map((x, i) => <li key={i}>{x}</li>)}</ol>
+        <div className="envs">{st.env.map(k => <code key={k}>{k}</code>)}</div>
+        <p className="small muted"><Icon name="users" size={11} /> {st.ask ?? DEFAULT_ASK}</p>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn ghost sm" onClick={() => copy(`checklist:${r.id}`, checklistText(st))}><Icon name={copied === `checklist:${r.id}` ? 'check' : 'copy'} size={12} /> {copied === `checklist:${r.id}` ? 'Copied' : 'Copy checklist'}</button>
+          {canTest && <button type="button" className="btn ghost sm" disabled={busy === provider} onClick={() => runTest(r)}><Icon name="bolt" size={12} /> Test connection</button>}
+          <a className="btn ghost sm" href={st.console} target="_blank" rel="noreferrer"><Icon name="arrow" size={12} /> Open console</a>
+        </div>
+        {!!(r.missing ?? []).length && <p className="small muted">Add the variables above in Vercel → Settings → Environment Variables, then redeploy. This page re-checks on load.</p>}
+      </div>}
+    </div>;
+  };
+
+  const section = (title: string, ids: string[], sub?: string) => {
+    const list = ids.map(id => rows[id]).filter(Boolean) as Row[];
+    if (!list.length) return null;
+    return <section className="int-sec"><div className="int-head"><h2 className="h2">{title}</h2>{sub && <p className="small muted">{sub}</p>}
+      <span className="small muted">{list.filter(r => (r.missing ?? []).length === 0).length}/{list.length} configured</span></div>
+      <div className="int-rows">{list.map(rowView)}</div></section>;
+  };
+
   return <div className="page integ-page">
-    <header className="page-head"><div><span className="kicker">Connections</span><h1>Integrations</h1><p>Connect the tools you already use. Rows marked “Add keys to enable” need credentials in the deployment; “Included” services work now.</p></div>
-      <div className="row"><span className="chip">{ready}/{all.length} core services ready</span><button className="btn sm" onClick={() => { setS(null); load(); }}><Icon name="refresh" />Re-check</button></div></header>
+    <header className="page-head"><div><span className="kicker">Connections</span><h1>Integrations</h1>
+      <p>Every row is in one of three states: <b>Connected</b> (a live call just proved it, with the account label), <b>Configured</b> (keys are present, press Test to prove it), or <b>Needs keys</b> (the exact variables are listed with a console link and a copyable checklist).</p></div>
+      <div className="row"><span className="chip">{connectedRows.length}/{allRows.length} connected</span><button className="btn sm" onClick={() => { setS(null); load(); }}><Icon name="refresh" />Re-check</button></div></header>
     <ErrorNote error={error} onClose={() => setError(null)} />
-    <Section title="Build & deploy" rows={[
-      { name: 'GitHub', what: 'Push apps to repos you own, commit articles and open SEO fix pull requests.', missing: f.github.missing, connected: f.github.ok ? c.github.connected : null, state: c.github.login ? `@${c.github.login}` : undefined,
-        action: f.github.ok ? (c.github.connected ? off('github') : btn('/api/github/connect', 'Connect')) : null },
-      { name: 'Vercel', what: 'Deploy your apps to your own Vercel account and get a live URL.', missing: f.vercel.missing, connected: f.vercel.ok ? c.vercel.connected : null, state: c.vercel.source === 'env' ? 'Server token' : undefined, warn: f.vercel.note,
-        action: f.vercel.ok ? (c.vercel.connected ? (c.vercel.source === 'oauth' ? off('vercel') : null) : btn('/api/vercel/connect', 'Connect')) : null },
-    ]} />
-    <Section title="AI & billing" rows={[
-            { name: 'AI generation', what: 'Writes apps, ads, strategy, posts and articles.', missing: f.ai.missing },
-      { name: 'Stripe', what: 'Secure checkout and self-serve billing for paid plans.', missing: f.stripe.missing, warn: f.stripe.ok ? f.stripe.note : undefined, action: <a className="btn ghost sm" href="/app?view=billing">Billing</a> },
-          ]} />
-    <Section title="Analytics & research" rows={[
-      { name: 'Google Search Console + GA4', what: 'Read-only OAuth (webmasters.readonly, analytics.readonly). Refresh token is sealed in an httpOnly cookie and refreshed per request; revoked on disconnect.', missing: f.google.missing, connected: f.google.ok ? c.google.connected : null, warn: c.google.error,
-        action: f.google.ok ? (c.google.connected ? <>{off('google')}<a className="btn ghost sm" href="/app?view=marketing&tab=analytics">Open</a></> : btn('/api/google/connect?back=integrations', 'Connect')) : null },
-      { name: 'YouTube upload', what: 'Adds youtube.upload to the same Google grant (incremental consent). Unaudited apps upload as private.', missing: f.google.missing, connected: f.google.ok ? c.google.youtube : null,
-        action: f.google.ok && !c.google.youtube ? btn('/api/google/connect?youtube=1&back=integrations', c.google.connected ? 'Add YouTube' : 'Connect') : null },
-      { name: 'PageSpeed Insights', what: 'Lighthouse scores. Works without a key at low volume; a key avoids shared-quota 429s.', missing: [], state: s.pagespeed.keyed ? 'Own key' : 'Shared quota' },
-      { name: 'Search-grounded answers', what: 'Perplexity Sonar or OpenRouter :online for AI-visibility checks.', missing: f.grounded.missing, state: f.grounded.ok ? f.grounded.note : undefined },
-      { name: 'Web search', what: 'Brave or Serper, for competitors and backlinks.', missing: f.search.missing },
-      { name: 'YouTube Data API', what: 'Creator search with subscriber counts.', missing: f.youtube.missing },
-      { name: 'X recent search', what: 'Creator search on X (app bearer token).', missing: f.xsearch.missing },
-      { name: 'Reddit', what: 'OAuth app-only search (optional; anonymous search is often blocked).', missing: f.reddit.missing },
-    ]} />
+
+    <section className="int-sec">
+      <div className="int-head"><h2 className="h2">Setup checklist</h2><p className="small muted">{connectedRows.length} of {allRows.length} connected{needKeys.length ? ` · ${needKeys.length} need keys` : ''}</p></div>
+      <div className="int-rows" style={{ padding: '14px 18px', display: 'grid', gap: 12 }}>
+        <div className="row between" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ minWidth: 0 }}>
+            <b>{next ? `${next.name} is the next best step` : 'All integrations are connected and verified'}</b>
+            <p className="small muted">{next ? (pillFor(next).state === 'needs_keys' ? `Add ${(next.missing ?? []).join(', ')} from the provider console, then press Connect.` : 'Keys are present. Press Test to prove the credential works.') : 'Nothing left to configure; press Re-check any time.'}</p>
+          </div>
+          {next && <button className="btn sm" onClick={() => focus(next.id)}>How to enable</button>}
+        </div>
+        <div className="chips">{SETUP_PRIORITY.map(id => {
+          const r = rows[id]; if (!r) return null; const p = pillFor(r); const cls = p.state === 'connected' ? 'good' : p.state === 'needs_keys' ? 'bad' : '';
+          return <button key={id} type="button" className={`chip ${cls}`} style={{ cursor: 'pointer' }} title={p.label} onClick={() => focus(id)}>{r.name}</button>;
+        })}</div>
+      </div>
+    </section>
+
+    {section('Build & deploy', ['github', 'vercel'])}
+    {section('AI & billing', ['ai', 'stripe'])}
+    {section('Analytics & research', ['google', 'youtubeUpload', 'pagespeed', 'grounded', 'search', 'youtubeSearch', 'xsearch', 'reddit'])}
     <MetaConnect />
-    <Section title="Ad production" sub="Used by Ad Studio → UGC ads" rows={[
-      ...Object.entries(s.avatar).map(([k, a]) => ({ name: a.label, what: k === 'heygen' ? 'Lip-synced avatar video, API v3 (/v3/videos).' : k === 'synthesia' ? 'Lip-synced presenter video.' : 'Lip-synced creator video (/api/lipsyncs/).', missing: m(a) })),
-      ...Object.entries(s.tts).map(([k, a]) => ({ name: a.label, what: k === 'elevenlabs' ? 'Voiceover with word timings → exact captions.' : 'Voiceover (gpt-4o-mini-tts). Captions are estimated from the script.', missing: m(a) })),
-      { name: 'Replicate / fal footage', what: 'AI b-roll images and clips (no lip-sync).', missing: f.media.missing, state: f.media.ok ? f.media.note : undefined },
-    ]} />
-    <Section title="Ad delivery" sub="Uploads the exported file itself; no public URL needed" rows={Object.entries(s.video).map(([k, a]) => ({ name: a.label, what: k === 'meta_page' ? 'Graph API /{page}/videos, unpublished by default.' : k === 'meta_ads' ? 'Graph API /act_{id}/advideos → use in Ads Manager.' : k === 'tiktok' ? 'Content Posting API inbox upload (video.upload scope). Tokens auto-refresh with a refresh token.' : 'Resumable upload (videos.insert).',
-      missing: m(a), connected: k === 'youtube' && !m(a).length ? c.google.youtube : null, warn: k === 'tiktok' ? s.warn.tiktok : undefined }))} />
-    <Section title="Social publishing" sub="Posts go out only when you publish or approve them for the scheduler" rows={Object.entries(s.publishers.social).map(([k, p]) => ({ name: p.label, what: k === 'x' ? 'POST /2/tweets (OAuth 1.0a keys or OAuth 2.0 token).' : k === 'linkedin' ? 'Posts API (LinkedIn-Version 202610).' : k === 'tiktok' ? 'Direct post from a verified URL (unaudited apps: SELF_ONLY).' : k === 'instagram' ? 'Content publishing (image container → publish).' : k === 'threads' ? 'Threads API container → publish.' : k === 'bluesky' ? 'AT Protocol app password.' : 'Graph API page feed.', missing: p.missing, warn: s.warn[k] ?? (k === 'linkedin' ? s.warn.linkedinVersion : undefined) }))} />
-    <Section title="Article publishing (CMS)" sub="Always created as drafts" rows={Object.entries(s.publishers.cms).map(([k, p]) => ({ name: p.label, what: 'Draft created through the official API.', missing: p.missing, warn: s.warn[k] }))} />
-    <Section title="Notifications" rows={Object.entries(s.notify).map(([k, n]) => ({ name: n.label, what: k === 'telegram' ? 'Bot API sendMessage to your chat: daily digest + test.' : 'Cloud API text message (24h customer-service window applies; use a template outside it).', missing: n.missing,
-      action: !n.missing.length ? <button className="btn ghost sm" disabled={busy === k} onClick={() => test(k)}>Send test</button> : null }))} />
-    <p className="small muted"><Icon name="lock" size={12} /> Connection tokens are encrypted (AES-256-GCM) and never shown in the browser. Disconnecting revokes access where the provider supports it.</p>
+    {section('Ad production', ['media', 'avatar:heygen', 'avatar:synthesia', 'avatar:creatify', 'avatar:did', 'avatar:omnihuman', 'avatar:latentsync', 'avatar:sadtalker', 'tts:gemini', 'tts:elevenlabs', 'tts:openai'], 'Used by Ad Studio → UGC ads')}
+    {section('Ad delivery', ['video:meta_page', 'video:meta_ads', 'video:tiktok', 'video:youtube'], 'Uploads the exported file itself; no public URL needed')}
+    {section('Social publishing', ['social:x', 'social:linkedin', 'social:threads', 'social:bluesky', 'social:facebook', 'social:instagram', 'social:tiktok'], 'Posts go out only when you publish or approve them for the scheduler')}
+    {section('Article publishing (CMS)', ['cms:wordpress', 'cms:ghost', 'cms:webflow', 'cms:sanity', 'cms:hubspot', 'cms:wix', 'cms:medium'], 'Always created as drafts')}
+    {section('Notifications', ['notify:telegram', 'notify:whatsapp'])}
+
+    <p className="small muted"><Icon name="lock" size={12} /> Connection tokens are encrypted (AES-256-GCM) and never shown in the browser. Disconnecting revokes access where the provider supports it. Health checks only read: they never post, publish or spend generation credits.</p>
   </div>;
 }

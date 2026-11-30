@@ -103,11 +103,11 @@ export default function Visibility() {
       <label className="label">Prompts to track <span className="small warn-text">required</span> · {promptList.length}/{MAX_PROMPTS}<textarea rows={6} className="input" value={prompts} onChange={e => setPrompts(e.target.value)} aria-invalid={missingPrompts} placeholder={'What is the best invoicing app for freelancers?\nAlternatives to QuickBooks for solo founders'} /></label>
       {missingPrompts && <p className="small warn-text">Add at least one prompt, one per line (up to 15). Each line is one AI question we ask; the requirement is what the API returns 400 for.</p>}
       <label className="check"><input type="checkbox" checked={grounded} onChange={e => setGrounded(e.target.checked)} />Search-grounded (live web answers with citations{status.grounded.ok ? ` · ${status.grounded.note}` : ''})</label>
-      {grounded && !status.grounded.ok && <p className="small muted">Search-grounded checks are coming soon. Plain mode still measures whether the model names you from memory.</p>}
+      {grounded && !status.grounded.ok && <p className="small muted">Search-grounded checks need a search key. Plain mode still measures whether the model names you from memory.</p>}
       {grounded && <p className="small muted">Checks whether answers cite your domain{crawlPages.length ? ` and which of your ${crawlPages.length} crawled pages` : ' (run a site crawl to match individual pages)'}.</p>}
       <button className="btn primary wide" disabled={!canRun} onClick={run}>{busy ? <><span className="spin" />Asking models…</> : 'Run visibility check'}</button>
       {!busy && whyDisabled && <p className="small muted">{whyDisabled}</p>}
-      {!status.ai.ok && <p className="small muted">AI features are coming soon to your workspace. The crawl, backlinks and report tabs work without a key.</p>}
+      {!status.ai.ok && <p className="small muted">AI is not set up on this deployment yet. The crawl, backlinks and report tabs work without a key.</p>}
       {!!error && canRun && <button className="btn ghost sm" onClick={run}>Try again</button>}
       <AiErrorNote error={error} onClose={() => setError(null)} onRetry={run} busy={busy} />
     </section>

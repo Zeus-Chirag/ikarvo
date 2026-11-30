@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Icon from '../Icon';
-import { useWs, ErrorNote, Pill, Acts } from '../ws';
+import { useWs, Pill, Acts } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { api, download } from '@/lib/client/api';
 import type { Doc } from '@/lib/client/store';
 import { useBrand, briefFor } from './useBrand';
@@ -20,7 +21,7 @@ export default function Outreach({ mode }: { mode: 'influencers' | 'backlinks' }
   const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null); const [sel, setSel] = useState<string | null>(null); const [lastDraft, setLastDraft] = useState<string | null>(null); const [plan, setPlan] = useState('');
   useEffect(() => { store.list<Creator | Site>(table).then(setItems).catch(() => {}); }, [store, table]);
   useEffect(() => { const d = brand?.docs; if (!d || query) return; setQuery(d.keywords[0]?.keyword ?? d.product.category); setCompetitors(d.competitors.slice(0, 3).map(c => c.name).join(', ')); if (brand?.url) try { setDomain(new URL(brand.url).hostname); } catch {} }, [brand, query]);
-  async function find() { setBusy('find'); setError(null); setPlan('');
+  async function find() { setBusy('find'); setError(null); setPlan(''); setLastDraft(null);
     try {
       if (mode === 'influencers') { const r = await api<{ creators: Creator[]; sources: Record<string, string> }>('/api/growth/influencers', { query, minFollowers: min, maxFollowers: max }); setSources(r.sources);
         const saved = await Promise.all(r.creators.slice(0, 30).map(c => store.save<Creator>('influencers', { title: c.name, data: c }))); setItems(saved); toast(`${saved.length} creators found`); }
@@ -40,7 +41,6 @@ export default function Outreach({ mode }: { mode: 'influencers' | 'backlinks' }
       const s = await store.save<Creator | Site>(table, { id: it.id, title: it.title, data: { ...it.data, draft: { ...dv, followUp: dv.followUp ?? '' } } }); setItems(x => x.map(y => y.id === s.id ? s : y)); }
     catch (e) { setError(e); } finally { setBusy(''); } }
   const cur = items.find(i => i.id === sel); const dr = cur?.data.draft;
-  const keysOk = mode === 'influencers' ? status.youtube.ok || status.xsearch.ok : status.search.ok;
   const csv = () => download(`${mode}.csv`, [mode === 'influencers' ? 'platform,name,handle,url,followers,subject,message,follow_up' : 'play,domain,url,title,subject,message,follow_up', ...items.map(i => { const d = i.data as Creator & Site; return (mode === 'influencers' ? [d.platform, d.name, d.handle, d.url, d.followers] : [d.play, d.domain, d.url, d.title]).concat([d.draft?.subject ?? '', d.draft?.message ?? '', d.draft?.followUp ?? '']).map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','); })].join('\n'), 'text/csv');
   return <div className="growth">
     <section className="panel">
@@ -51,11 +51,9 @@ export default function Outreach({ mode }: { mode: 'influencers' | 'backlinks' }
         : <><label className="label">Your domain (excluded)<input className="input" value={domain} onChange={e => setDomain(e.target.value)} /></label><label className="label">Competitors (comma-separated, up to 3)<input className="input" value={competitors} onChange={e => setCompetitors(e.target.value)} /></label></>}
       <button className="btn primary wide" disabled={!!busy || query.trim().length < 2} onClick={find}>{busy === 'find' ? <><span className="spin" />Searching…</> : mode === 'influencers' ? 'Find creators' : 'Find sites'}</button>
       <div className="chips">{mode === 'influencers' ? <><Pill ok={status.youtube.ok}>YouTube</Pill><Pill ok={status.xsearch.ok}>X search</Pill></> : <Pill ok={status.search.ok}>{status.search.ok ? 'Web search' : 'Web search not set up'}</Pill>}<Pill ok={status.ai.ok}>AI drafts</Pill></div>
-      {!keysOk && !plan && <p className="small muted">{mode === 'influencers' ? 'Creator search' : 'Site search'} is coming soon.</p>}
       {Object.entries(sources).filter(([, v]) => v !== 'ok').map(([k, v]) => <p key={k} className="small err-text">{k}: {v}</p>)}
-      <ErrorNote error={error} onClose={() => setError(null)} />
+      <AiErrorNote error={error} onClose={() => setError(null)} onRetry={lastDraft ? () => { const it = items.find(i => i.id === lastDraft); if (it) draft(it); } : find} busy={!!busy} retryLabel="Try again" />
       {plan && <p className="note small">{plan}</p>}
-      {!!error && lastDraft && <button className="btn sm" disabled={!!busy} onClick={() => { const it = items.find(i => i.id === lastDraft); if (it) draft(it); }}>Try the draft again</button>}
     </section>
     <section className="docs">
       {!items.length ? <div className="blank"><h3>{mode === 'influencers' ? 'Find people your buyers already follow' : 'Find sites that link to tools like yours'}</h3><p>Results are saved, so you can work through them over time.</p></div> : <>

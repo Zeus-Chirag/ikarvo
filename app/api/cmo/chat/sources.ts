@@ -1,5 +1,5 @@
 /** Source tracking + deterministic citation for CMO chat. Pure (no Next/AI imports) so it can be unit-tested. */
-export type SourceKind = 'competitor' | 'page' | 'search' | 'community' | 'backlink';
+export type SourceKind = 'competitor' | 'console' | 'page' | 'search' | 'community' | 'backlink';
 export type Source = { title: string; url: string; kind: SourceKind; rank?: number; verified?: boolean; note?: string };
 
 type Rec = Record<string, unknown>;
@@ -31,16 +31,22 @@ export function sourcesFromTool(name: string, result: unknown): Source[] {
   }
   if (name === 'web_search' || name === 'backlink_search') return hits(result).map(h => ({ ...h, kind: name === 'web_search' ? 'search' as const : 'backlink' as const }));
   if (name === 'community_search') return hits(result).map(h => ({ ...h, kind: 'community' as const }));
+  if (name === 'search_console') {
+    // The connection itself is the source: a Search Console performance report, not a web page.
+    const o = rec(result); if (o.connected !== true) return [];
+    const url = absUrl(str(o.source, 500)); if (!url) return [];
+    return [{ title: `Google Search Console — ${str(o.site, 160) || hostOfUrl(url)}`, url, kind: 'console' as const, note: 'Connected account data' }];
+  }
   return [];
 }
 
-const PRIORITY: Record<SourceKind, number> = { competitor: 0, page: 1, search: 2, community: 3, backlink: 4 };
+const PRIORITY: Record<SourceKind, number> = { competitor: 0, console: 0, page: 1, search: 2, community: 3, backlink: 4 };
 export { PRIORITY };
 /** Low-value citation hosts/paths: only used to fill the list when there is nothing better (never before real pages). */
 const WEAK_HOST = /(^|\.)(g2|capterra|producthunt|crunchbase|wikipedia|linkedin|youtube|twitter|x|medium|facebook|instagram|reddit)\.(com|org|co)$|(^|\.)apps\.apple\.com$|(^|\.)play\.google\.com$/i;
 const WEAK_PATH = /^\/(blog|blogs|articles?|best|best-of|news|posts?|listicles?|reviews?|roundups?)(\/|$)/i;
 function weak(s: Source): boolean {
-  if (s.kind === 'competitor') return false;
+  if (s.kind === 'competitor' || s.kind === 'console') return false;
   const host = hostOfUrl(s.url); if (WEAK_HOST.test(host)) return true;
   try { return WEAK_PATH.test(new URL(s.url).pathname); } catch { return false; }
 }

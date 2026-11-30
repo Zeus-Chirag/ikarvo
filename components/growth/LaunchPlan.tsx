@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Icon from '../Icon';
-import { useWs, ErrorNote } from '../ws';
+import { useWs } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { api, download } from '@/lib/client/api';
 import type { Doc } from '@/lib/client/store';
 import { useBrand, briefFor } from './useBrand';
@@ -31,10 +32,10 @@ export default function LaunchPlan() {
       <p className="small muted">A day-by-day run-sheet around launch day. Each task links to the tool that does it.</p>
       <label className="label">What is launching<textarea rows={3} value={what} onChange={e => setWhat(e.target.value)} placeholder="e.g. v2 with team workspaces" /></label>
       <div className="two"><label className="label">Launch day<input className="input" type="date" value={date} onChange={e => setDate(e.target.value)} /></label><label className="label">Budget<input className="input" value={budget} onChange={e => setBudget(e.target.value)} placeholder="$0 / $2k ads" /></label></div>
-      <button className="btn primary wide" disabled={busy} onClick={gen}>{busy ? <><span className="spin" />Planning…</> : 'Build launch plan · 8 cr'}</button>
-      <ErrorNote error={error} onClose={() => setError(null)} />
+      <button className="btn primary wide" disabled={busy || (what.trim().length < 8 && !brand?.docs)} onClick={gen}>{busy ? <><span className="spin" />Planning…</> : 'Build launch plan · 8 cr'}</button>
+      {what.trim().length < 8 && !brand?.docs && <p className="small muted">Say what is launching (a sentence is enough) or write the strategy brief first, so every task refers to your product.</p>}
+      <AiErrorNote error={error} onClose={() => setError(null)} onRetry={gen} busy={busy} retryLabel="Try again" />
       {!!warnings.length && <p className="small muted">Repaired before saving: {warnings.join(' · ')}</p>}
-      {!!error && <button className="btn sm" disabled={busy} onClick={gen}>Try again</button>}
     </section>
     <section className="docs">{!p ? <div className="blank"><h3>Launch with a plan, not a post</h3><p>Two weeks before to two weeks after, with owners and a clear finish line per task.</p></div> : !p.phases?.length ? <div className="blank"><h3>This plan has no phases</h3><p>The saved document is incomplete, so there is nothing to work through. Build the plan again.</p></div> : <>
       <div className="row between"><div><h3>{doc?.title}</h3><p className="small muted">{p.narrative}</p></div><div className="row"><span className="chip">{done}/{all.length} done</span><button className="btn ghost sm" onClick={ics}><Icon name="calendar" />.ics</button></div></div>

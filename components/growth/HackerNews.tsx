@@ -32,8 +32,8 @@ export default function HackerNews() {
       <p className="small muted">Three plain, technical drafts. Hacker News has no posting API and dislikes automation, so you submit it yourself at news.ycombinator.com/submit.</p>
       {!status.ai.ok && <p className="small muted">Drafting needs an AI key. The HN tab will still show drafts generated earlier; other marketing tabs work without AI.</p>}
       <label className="label">Technical notes (stack, what is hard, what is rough)<textarea rows={5} value={notes} onChange={e => setNotes(e.target.value)} /></label>
-      <button className="btn primary wide" disabled={busy} onClick={gen}>{busy ? <><span className="spin" />Drafting…</> : cur ? 'Draft 3 new variations' : 'Draft 3 variations'}</button>
-      {!!error && !busy && <button className="btn ghost sm" onClick={gen}>Try again</button>}
+      <button className="btn primary wide" disabled={busy || notes.trim().length < 20} onClick={gen}>{busy ? <><span className="spin" />Drafting…</> : cur ? 'Draft 3 new variations' : 'Draft 3 variations'}</button>
+      {notes.trim().length < 20 && <p className="small muted">Add at least a couple of sentences of technical notes. Without them the drafts turn into generic templates instead of your build.</p>}
       <AiErrorNote error={error} onClose={() => setError(null)} /></section>
     <section className="docs">{!cur ? <div className="blank"><h3>Launch where builders read</h3><p>Honest first-person posts that invite feedback. Draft them here, then submit from your own HN account.</p></div> : <>
       {!cur.variants.length && <div className="blank"><h3>No drafts in this set</h3><p>The API answered but returned no usable drafts. Add technical notes (what you built, the stack, what is rough) and try again.</p><button className="btn sm" disabled={busy} onClick={gen}>Try again</button></div>}

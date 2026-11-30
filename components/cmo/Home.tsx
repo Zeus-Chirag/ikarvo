@@ -2,16 +2,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ACCEPT, readText } from '@/lib/client/extract';
 import Icon from '../Icon';
-import { useWs, ErrorNote, Pill } from '../ws';
+import { useWs, ErrorNote } from '../ws';
 import { api, ApiError, fmtDate } from '@/lib/client/api';
 import type { Doc } from '@/lib/client/store';
 import { useBrand, briefFor, type Brand, type PageSpeed } from '../growth/useBrand';
 import { createPlan, currentWeek, planDone, planProblems, planTotal, routeTask, taskKey } from '../growth/actions';
-import { AGENTS, useSettings, cachedSettings, type Settings, type AgentKey } from '@/lib/client/settings';
+import { useSettings, cachedSettings, type Settings } from '@/lib/client/settings';
 import Onboarding, { type LogLine } from './Onboarding';
 import Chat from './Chat';
 import Tour from './Tour';
 import Rich from './Rich';
+import AgentsGrid from './AgentsGrid';
 
 export type DocKey = 'product' | 'strategy' | 'competitors' | 'calendar' | 'design' | 'content' | 'voice';
 export const DOCS: { key: DocKey; name: string; gen?: 'competitors' | 'calendar' | 'design' | 'content' }[] = [
@@ -31,7 +32,7 @@ export default function Home() {
   const { store, status, toast, go, act } = useWs(); const { brand, brandId, loading, save } = useBrand(); const { settings, save: saveSettings } = useSettings(store);
   const [adding, setAdding] = useState(false); const [brands, setBrands] = useState<Doc<Brand>[]>([]); const [open, setOpen] = useState<DocKey | 'file' | null>(null); const [fileIdx, setFileIdx] = useState(0);
   const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null); const [logs, setLogs] = useState<Doc<{ lines: LogLine[] }>[]>([]); const [showLog, setShowLog] = useState(false);
-  const [counts, setCounts] = useState<Record<string, number>>({}); const [feed, setFeed] = useState<Feed[]>([]); const [chatOpen, setChatOpen] = useState(true); const [tour, setTour] = useState(false);
+  const [feed, setFeed] = useState<Feed[]>([]); const [chatOpen, setChatOpen] = useState(true); const [tour, setTour] = useState(false);
   const [editProfile, setEditProfile] = useState(false); const [profile, setProfile] = useState(''); const [company, setCompany] = useState(false); const [newComp, setNewComp] = useState('');
   useEffect(() => { store.list<Brand>('brands').then(setBrands).catch(() => {}); store.list<{ lines: LogLine[] }>('logs').then(setLogs).catch(() => {}); }, [store, brandId]);
   useEffect(() => { if (localStorage.getItem('ikarvo:addSite')) { localStorage.removeItem('ikarvo:addSite'); setAdding(true); } if (localStorage.getItem('ikarvo:tourNow')) { localStorage.removeItem('ikarvo:tourNow'); setTour(true); } }, []);
@@ -40,8 +41,7 @@ export default function Home() {
   const loadFeed = useCallback(async () => {
     const safe = <T,>(t: Parameters<typeof store.list>[0]) => store.list<T>(t).catch(() => [] as Doc<T>[]);
     type P = { channel: string; text: string; when: string; at?: string; approved?: boolean; publishedUrl?: string };
-    const [posts, arts, threads, inf, bl, ugc, vis, comps, crawls, hn] = await Promise.all([safe<P>('posts'), safe<{ published?: unknown[]; metaDescription: string }>('articles'), safe<{ draft?: unknown }>('threads'), safe<{ draft?: unknown }>('influencers'), safe<{ draft?: unknown }>('backlinks'), safe<{ hook: string }>('ugc'), safe('visibility'), safe('competitors'), safe('crawls'), safe('hn')]);
-    setCounts({ x: posts.filter(p => p.data.channel === 'X').length, linkedin: posts.filter(p => p.data.channel === 'LinkedIn').length, articles: arts.length, reddit: threads.length, influencer: inf.length, backlinks: bl.length, ugc: ugc.length, geo: vis.length, competitors: comps.length, seo: crawls.length, hn: hn.length });
+    const [posts, arts, threads, inf, bl, ugc] = await Promise.all([safe<P>('posts'), safe<{ published?: unknown[]; metaDescription: string }>('articles'), safe<{ draft?: unknown }>('threads'), safe<{ draft?: unknown }>('influencers'), safe<{ draft?: unknown }>('backlinks'), safe<{ hook: string }>('ugc')]);
     const f: Feed[] = [
       ...posts.filter(p => !p.data.approved && !p.data.publishedUrl).map(p => ({ id: p.id, kind: p.data.channel, title: p.data.text.slice(0, 120), detail: `Scheduled ${new Date(p.data.at ?? p.data.when).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`, table: 'posts', tab: 'calendar', when: p.updated_at,
         approve: async () => { await store.save('posts', { id: p.id, title: p.title, data: { ...p.data, approved: true, at: p.data.at ?? new Date(p.data.when).toISOString() } }); toast('Approved'); loadFeed(); } })),
@@ -83,9 +83,6 @@ export default function Home() {
     if (files.length) toast(`Reading ${files.length} file(s)…`);
     for (const f of Array.from(files)) { try { added.push({ name: f.name, text: await readText(f), at: new Date().toISOString() }); } catch (e) { skipped.push(e instanceof Error ? e.message : f.name); } }
     if (added.length) await save({ ...brand, files: [...(brand.files ?? []), ...added] }); toast(`${added.length} file(s) added to context${skipped.length ? `. Skipped: ${skipped.join('; ')}` : ''}`, skipped.length ? 'err' : 'ok'); }
-  const toggle = async (k: AgentKey) => { const s = cachedSettings(); await saveSettings({ ...s, agents: { ...s.agents, [k]: { ...s.agents[k], on: !s.agents[k].on } } as Settings['agents'] }); };
-  const agentSetup = (k: AgentKey): string[] => ({ seo: status.github.ok ? [] : ['GitHub (coming soon)'], geo: status.ai.ok ? [] : ['AI (coming soon)'], reddit: status.ai.ok ? [] : ['AI (coming soon)'], x: status.x.ok ? [] : ['X publishing (coming soon)'], linkedin: status.linkedin.ok ? [] : ['LinkedIn publishing (coming soon)'],
-    articles: status.ai.ok ? [] : ['AI (coming soon)'], ugc: status.ai.ok ? (status.media.ok ? [] : ['Video rendering (coming soon)']) : ['AI (coming soon)'], influencer: status.youtube.ok || status.xsearch.ok ? [] : ['Creator search (coming soon)'], backlinks: status.search.ok ? [] : ['Web search (coming soon)'], competitors: [], hn: status.ai.ok ? [] : ['AI (coming soon)'] } as Record<AgentKey, string[]>)[k];
   const d = brand.docs; const psInfo = brand.pagespeed; const ps = psInfo?.scores; const fileDoc = open === 'file' ? brand.files?.[fileIdx] : null;
   const plan = d?.plan ?? []; const done = brand.done ?? []; const planTot = planTotal(plan); const planFinished = planDone(plan, done);
   const thisWeek = currentWeek(plan, done); const planIssues = planProblems(plan);
@@ -122,13 +119,7 @@ export default function Home() {
     </aside>
     <main className="room">
       <p className="muted">Welcome{settings.personal.callMe ? `, ${settings.personal.callMe}` : ''}. Everything agents make lands below as a draft. Nothing goes out until you approve it.</p>
-      <div className="row between" data-tour="agents"><h2 className="h2">Agents · {AGENTS.filter(a => settings.agents[a.key].on).length} on</h2><button className="btn ghost sm" onClick={() => go('settings', 'agents')}><Icon name="settings" />Content instructions</button></div>
-      <div className="agents">{AGENTS.map(a => { const on = settings.agents[a.key].on; const setup = agentSetup(a.key); return <article key={a.key} className={`agent ${on ? '' : 'off'}`}>
-        <div className="row between"><b>{a.name}</b><label className="switch" data-tour={a.key === 'x' ? 'toggle' : undefined} title={on ? 'On' : 'Off'}><input type="checkbox" checked={on} onChange={() => toggle(a.key)} /><i /></label></div>
-        <p className="small muted">{a.what}</p>
-        <div className="row between"><span className="small">{counts[a.key] ?? 0} results · <span className="muted">{a.cost}</span></span>{setup.length ? <span className="pill off" title={setup.join(', ')}><i />Setup</span> : <Pill ok>Ready</Pill>}</div>
-        <div className="row"><button className="btn sm" disabled={!on} onClick={() => go('marketing', a.tab)}>Open</button><button className="btn ghost sm icon" title="Agent settings" onClick={() => go('settings', 'agents')}><Icon name="settings" /></button></div>
-      </article>; })}</div>
+      <AgentsGrid brand={brand} save={save} />
       <div className="row between" data-tour="brief"><h2 className="h2 spaced">Daily brief · waiting for you</h2><button className="btn ghost sm icon" onClick={loadFeed} title="Refresh"><Icon name="refresh" /></button></div>
       {!feed.length ? <div className="blank"><h3>Nothing waiting</h3><p>Turn on an agent and open it. Drafts appear here for approval.</p></div>
         : <div className="table">{feed.map(f => <div key={f.table + f.id} className="tr feed"><span className="chip">{f.kind}</span><span><b>{f.title}</b><br /><span className="small muted">{f.detail}</span></span><span className="row">{f.approve && <button className="btn primary sm" onClick={f.approve}>Approve</button>}<button className="btn ghost sm" onClick={() => go('marketing', f.tab)}>Open</button></span></div>)}</div>}

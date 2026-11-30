@@ -111,7 +111,18 @@ export function planRepairCalls(r: Json, ctx: string): RepairCall[] {
 Return strict JSON only: {"week":${n},"focus":string,"actions":[{"channel":string,"task":string,"effort":"S"|"M"|"L"}]}
 Rules: 3-5 actions; every action names a real channel (SEO, Blog, LinkedIn, X, Reddit, Email, Landing page, Communities, PR, Video) and one concrete task with a verb and a subject; effort is S, M or L.`,
       user: `Product context:\n${ctx.slice(0, 6000)}\n\nAlready written so far (avoid repeating it):\n${JSON.stringify(objs(r.plan).map(x => ({ week: x.week, focus: x.focus, tasks: objs(x.actions).map(a => a.task) }))).slice(0, 2500)}`,
-      apply: (t, patch) => { const w1 = isObj(patch.plan) ? patch.plan : null; if (w1) { t.plan = replaceWeek(t.plan, n, w1); return; } if (isObj(patch) && (patch.actions || patch.focus || patch.week)) t.plan = replaceWeek(t.plan, n, patch); },
+      apply: (t, patch) => {
+        // Models often wrap the single repaired week in {plan:[...]} or {weeks:[...]} despite the schema:
+        // unwrap before replacing, otherwise a good repair gets dropped and the run dies as a 502.
+        const pickWeek = (v: unknown): Json | null => {
+          const arr = Array.isArray(v) ? objs(v) : isObj(v) ? [v] : [];
+          const hit = arr.find(x => num(x.week) === n) ?? arr[0];
+          return hit && isObj(hit) ? hit : null;
+        };
+        const patchObj = isObj(patch) ? patch : {};
+        const w = pickWeek(patchObj.plan) ?? pickWeek(patchObj.weeks) ?? (isObj(patchObj.week) ? patchObj.week : (patchObj.actions || patchObj.focus) ? patchObj : null);
+        if (w && (w.actions || w.focus)) t.plan = replaceWeek(t.plan, n, w);
+      },
     });
   }
   return calls;

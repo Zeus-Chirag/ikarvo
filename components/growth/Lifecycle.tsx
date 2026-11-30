@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Icon from '../Icon';
-import { useWs, ErrorNote } from '../ws';
+import { useWs } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { api, download } from '@/lib/client/api';
 import type { Doc } from '@/lib/client/store';
 import { useBrand, briefFor } from './useBrand';
@@ -33,9 +34,8 @@ export default function Lifecycle() {
       <label className="label">Emails (5–7)<input className="input" type="number" min={5} max={7} value={count} onChange={e => setCount(Math.min(7, Math.max(5, Number(e.target.value) || 5)))} /></label>
       <label className="label">Notes<textarea rows={3} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Offer, tone, what to avoid" /></label>
       <button className="btn primary wide" disabled={busy} onClick={gen}>{busy ? <><span className="spin" />Writing…</> : 'Write sequence · 6 cr'}</button>
-      <ErrorNote error={error} onClose={() => setError(null)} />
+      <AiErrorNote error={error} onClose={() => setError(null)} onRetry={gen} busy={busy} retryLabel="Try again" />
       {!!warnings.length && <p className="small muted">Repaired before saving: {warnings.join(' · ')}</p>}
-      {!!error && <button className="btn sm" disabled={busy} onClick={gen}>Try again</button>}
       {list.length > 1 && <><span className="label">Saved</span>{list.map(l => <button key={l.id} className={`btn ghost sm wide ${cur?.id === l.id ? 'on' : ''}`} onClick={() => setCur(l)}>{l.title}</button>)}</>}
     </section>
     <section className="docs">{!s ? <div className="blank"><h3>Write the emails people actually open</h3><p>Each email gets one job, a send day, a trigger and two subject lines to test.</p></div> : !s.emails?.length ? <div className="blank"><h3>This sequence has no emails</h3><p>The saved document is incomplete, so nothing can be exported. Write the sequence again.</p></div> : <>
