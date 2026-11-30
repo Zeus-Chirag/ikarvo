@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { requireActor } from '@/lib/auth';
 import { githubToken, slugify } from '@/lib/integrations';
 import { fail, readJson, str } from '@/lib/http';
+import { withActorCreds } from '@/lib/byo';
 import { cleanFiles, type AppFile } from '@/lib/appfiles';
 export const runtime = 'nodejs';
 
@@ -12,13 +13,14 @@ async function gh(token: string, path: string, init?: RequestInit) {
 }
 
 export async function GET() {
-  const s = await githubToken().catch(() => null);
+  const actor = await requireActor(); if (actor instanceof NextResponse) return actor;
+  const s = await withActorCreds(actor, () => githubToken().catch(() => null));
   return NextResponse.json({ configured: !!s, connected: !!s, login: s?.login ?? null });
 }
 
 export async function POST(req: Request) {
   const actor = await requireActor(); if (actor instanceof NextResponse) return actor;
-  const s = await githubToken().catch(() => null); if (!s) return fail(401, 'Connect GitHub or save a personal access token in Integrations first.');
+  const s = await withActorCreds(actor, () => githubToken().catch(() => null)); if (!s) return fail(401, 'Connect GitHub or save a personal access token in Integrations first.');
   const b = await readJson(req); if (!b) return fail(400, 'Request body must be JSON.');
   let files: AppFile[];
   try { files = b.files ? cleanFiles(b.files) : [{ path: 'index.html', content: str(b.html, 2_000_000) }]; } catch (e) { return fail(400, e instanceof Error ? e.message : String(e)); }

@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { requireActor } from '@/lib/auth';
 import { githubToken } from '@/lib/integrations';
-import { featureStatus } from '@/lib/env';
 import { fail, readJson, str } from '@/lib/http';
+import { withActorCreds } from '@/lib/byo';
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
@@ -12,10 +12,8 @@ const xmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').rep
 /** Builds SEO / AI-readiness fix files and opens a reviewable PR. Never pushes to the default branch. */
 export async function POST(req: Request) {
   const actor = await requireActor(); if (actor instanceof NextResponse) return actor;
-  const f = featureStatus().github;
-  // Honest gate: say exactly what is missing and what the user has to do, instead of a dead button.
-  if (!f.ok) return fail(503, `Opening a review PR needs GitHub. Add ${f.missing.join(', ')} to this deployment, then connect GitHub from Integrations → GitHub. Nothing is pushed to your repo and nothing is merged until you approve the PR.`, f.missing.length ? f.missing : ['github']);
-  const s = await githubToken(); if (!s) return fail(401, 'Connect your GitHub account first: Integrations → GitHub → Connect. Ikarvo only opens a draft PR for review.');
+  const s = await withActorCreds(actor, () => githubToken());
+  if (!s) return fail(401, 'Connect GitHub from Integrations → GitHub (or save a personal access token there). Ikarvo only opens a review PR; nothing is pushed to your default branch.');
   const b = await readJson(req); if (!b) return fail(400, 'Request body must be JSON.');
   const repo = str(b.repo, 140); if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return fail(400, 'Repository must look like owner/name.');
   const fixes = new Set((Array.isArray(b.fixes) ? b.fixes : []).map(String)); if (!fixes.size) return fail(400, 'Pick at least one fix (llms, sitemap, robots, schema or meta).');
