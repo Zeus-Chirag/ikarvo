@@ -485,9 +485,9 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   // Stage 2: index.html consumes those classes; it must not invent new ones.
   steps.push('hero');
   const home = await stage({
-    model, maxTokens: 11000, label: 'hero', rawPath: 'index.html',
+    model, maxTokens: 12000, label: 'hero', rawPath: 'index.html',
     rawCheck: raw => (/^\s*<!doctype|^\s*<html/i.test(raw) && /<\/html>/i.test(raw) && raw.length > 3000 ? null : 'the answer was an HTML fragment, not a complete page'),
-    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 110 lines and under 7000 characters, complete document${single ? ' (standalone landing page: navigation anchors to sections on this page, never to other .html files)' : ''}, with at least three inline SVG graphics (a hero illustration/mockup, a data-viz sparkline or bars, and icons) and data-reveal attributes on section headers. main.js: ~45 lines of progressive enhancement including an IntersectionObserver that adds .is-visible to [data-reveal] and animated stat counters only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
+    system: `You are a senior front-end engineer building a page against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script> (main.js is provided for you - do not write it); a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html']))}\nindex.html: ONE complete page, at most 100 lines and under 8000 characters${single ? ' (standalone landing page: navigation anchors to sections on this page, never to other .html files)' : ''}, with at least three inline SVG graphics (a hero illustration/mockup, a data-viz sparkline or bars, and icons) and data-reveal attributes on section headers.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
   }).catch((e: Error) => { notes.push('hero: ' + e.message.slice(0, 220)); return { files: [] as AppFile[], site: undefined }; });
   // A page is mandatory, so if both attempts were cut off we ship a complete one written against the same stylesheet.
@@ -501,9 +501,9 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   const header = (index.match(/<header[\s\S]*?<\/header>/i)?.[0] ?? '').slice(0, 2600);
   const footer = (index.match(/<footer[\s\S]*?<\/footer>/i)?.[0] ?? '').slice(0, 2600);
   const extra = await stage({
-    model, maxTokens: 11000, label: 'pages',
-    system: `You are a senior front-end engineer adding pages to an EXISTING static site. Reuse the stylesheet classes and the exact header/footer markup given to you; only the <main> content changes. Every page: full <!doctype html>, SEO <title> and meta description, relative links to styles.css and main.js.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['features.html', 'pricing.html', 'about.html']))}`,
-    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\nReturn exactly 2 pages that fit this brief, each under 110 lines (e.g. features.html, pricing.html, about.html, contact.html).\n\nHEADER (copy verbatim, set aria-current on the active link):\n${header}\n\nFOOTER (copy verbatim):\n${footer}\n\nSTYLESHEET CLASSES:\n${files[0].content.slice(0, 9000)}`,
+    model, maxTokens: 14000, label: 'pages',
+    system: `You are a senior front-end engineer adding pages to an EXISTING static site. Reuse the stylesheet classes and the exact header/footer markup given to you; only the <main> content changes. Every page: full <!doctype html>, SEO <title> and meta description, relative links to styles.css and main.js.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['features.html', 'pricing.html']))}`,
+    user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\nReturn exactly 2 pages that fit this brief, each UNDER 65 lines and UNDER 4200 characters (e.g. features.html, pricing.html).\n\nHEADER (copy verbatim, set aria-current on the active link):\n${header}\n\nFOOTER (copy verbatim):\n${footer}\n\nSTYLESHEET CLASSES:\n${files[0].content.slice(0, 9000)}`,
   }).catch((e: Error) => { notes.push('pages: ' + e.message.slice(0, 220)); return { files: [] as AppFile[] }; }); // Extra pages are a bonus: never lose the build over them
   files = merge(files, extra.files);
   }
