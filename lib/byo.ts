@@ -99,6 +99,10 @@ export const BYO: Record<string, ByoProvider> = {
     f('REPLICATE_API_TOKEN', 'Replicate token', { secret: true, optional: true }),
     f('FAL_KEY', 'fal key', { secret: true, optional: true }),
   ] },
+  github: { id: 'github', label: 'GitHub', note: 'A personal access token (repo / contents and pull-requests write) works without the OAuth app. Fine-grained tokens need the repo selected.', fields: [
+    f('GITHUB_TOKEN', 'Personal access token', { secret: true }),
+    f('GITHUB_LOGIN', 'GitHub username', { optional: true, hint: 'Zeus-Chirag' }),
+  ] },
   linkedin: { id: 'linkedin', label: 'LinkedIn', note: 'Paste a member access token (w_member_social) and your author URN.', fields: [
     f('LINKEDIN_ACCESS_TOKEN', 'Access token', { secret: true }),
     f('LINKEDIN_AUTHOR_URN', 'Author URN', { hint: 'urn:li:person:abc123' }),

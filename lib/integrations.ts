@@ -14,6 +14,20 @@ export type GithubSession = { token: string; login: string };
 export type VercelSession = { token: string; teamId?: string | null; source: 'oauth' | 'env' };
 
 export async function githubSession() { return unseal<GithubSession>(await connValue('kx_gh')); }
+
+/** OAuth session first, then a pasted personal access token from the workspace credential store. */
+export async function githubToken(): Promise<(GithubSession & { source: 'oauth' | 'token' }) | null> {
+  const s = await githubSession();
+  if (s?.token) return { ...s, source: 'oauth' };
+  const t = envValue('GITHUB_TOKEN');
+  if (!t) return null;
+  const cached = envValue('GITHUB_LOGIN');
+  if (cached) return { token: t, login: cached, source: 'token' };
+  const r = await fetch('https://api.github.com/user', { headers: { Authorization: `Bearer ${t}`, Accept: 'application/vnd.github+json', 'User-Agent': 'ikarvo-health' }, cache: 'no-store', signal: AbortSignal.timeout(10000) });
+  const d = await r.json().catch(() => ({})) as Record<string, unknown>;
+  if (!r.ok) throw new Upstream(providerMessage('GitHub', r.status, d), r.status);
+  return { token: t, login: String(d.login ?? ''), source: 'token' };
+}
 export async function vercelSession(): Promise<VercelSession | null> {
   let s: VercelSession | null = null;
   try { s = unseal<VercelSession>(await connValue('kx_vc')); } catch { s = null; }
@@ -89,13 +103,13 @@ function scrub(s: string) { for (const k of SECRET_KEYS) { const v = envValue(k)
 
 const VERIFIERS: Record<string, (c: Ctx) => Promise<Check>> = {
   async github() {
-    const s = await githubSession();
-    if (!s?.token) throw new NotConnected('GitHub is configured but no account is connected yet. Press Connect.');
+    const s = await githubToken();
+    if (!s?.token) throw new NotConnected('GitHub is configured but no account is connected yet. Press Connect, or save a personal access token under "Use your own connection".');
     const r = await fetch('https://api.github.com/user', { headers: { Authorization: `Bearer ${s.token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'ikarvo-health' }, cache: 'no-store', signal: AbortSignal.timeout(DEFAULT_MS) });
     const d = await r.json().catch(() => ({})) as Record<string, unknown>;
     if (!r.ok) throw new Upstream(providerMessage('GitHub', r.status, d), r.status);
     const scopes = r.headers.get('x-oauth-scopes');
-    return { account: `@${String(d.login ?? s.login)}`, detail: `Token scopes: ${scopes || 'not reported by GitHub'}.` };
+    return { account: `@${String(d.login ?? s.login)}`, detail: `${s.source === 'token' ? 'Personal access token' : 'OAuth connection'}; token scopes: ${scopes || 'fine-grained tokens report none'}.` };
   },
   async vercel() {
     const s = await vercelSession();

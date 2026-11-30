@@ -1,7 +1,7 @@
 import { dropConn } from '@/lib/conn';
 import { NextResponse } from 'next/server';
 import { requireActor } from '@/lib/auth';
-import { githubSession, slugify } from '@/lib/integrations';
+import { githubToken, slugify } from '@/lib/integrations';
 import { featureStatus } from '@/lib/env';
 import { readJson, str } from '@/lib/http';
 import { scrub } from '@/lib/publishers';
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   const f = featureStatus().github;
   if (!f.ok) return NextResponse.json({ ok: false, code: 'needs_keys', missing: f.missing, detail: `GitHub push is not configured. Add ${f.missing.join(', ')} to enable it — the Markdown is included so you can commit it yourself.`, copy, export: 'markdown' });
 
-  const s = await githubSession();
+  const s = await githubToken();
   if (!s) return NextResponse.json({ ok: false, code: 'not_connected', missing: [], detail: 'Connect your GitHub account first (Integrations). The Markdown is included so you can commit it manually.', copy, export: 'markdown' });
 
   const h = { Authorization: `Bearer ${s.token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'ikarvo' };
