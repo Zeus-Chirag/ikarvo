@@ -412,6 +412,8 @@ type StageOpts = {
   check?: (files: AppFile[], site?: Partial<Site>) => string | null;
   /** A single-file stage whose model sometimes answers with raw source instead of JSON; accept that as the file. */
   rawPath?: string;
+  /** Extra gate for a raw answer (e.g. it must be a whole document, not a fragment). */
+  rawCheck?: (content: string) => string | null;
 };
 async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: AppFile[] }> {
   let last: unknown; let prevFinish = ''; let prevLen = 0; let complaint = '';
@@ -430,10 +432,10 @@ async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: Ap
     } catch (e) {
       // Some single-file stages (preview, screens) answer in raw source instead of the JSON envelope. Take it.
       if (opts.rawPath && /^\s*</.test(content)) {
-        const raw = content.replace(/^```[a-z]*\n?/i, '').replace(/```\s*$/, '');
+        const raw = content.replace(/^```[a-z]*\n?/i, '').replace(/```\s*$/, '').trim();
         try {
-          const files = [{ path: opts.rawPath, content: raw.trim() }];
-          const issue = opts.check?.(files, undefined) ?? null;
+          const files = [{ path: opts.rawPath, content: raw }];
+          const issue = (opts.rawCheck?.(raw) ?? null) || (opts.check?.(files, undefined) ?? null);
           if (!issue) return { files };
           complaint = issue; last = new Error(issue); continue;
         } catch { /* fall through to the normal error */ }
@@ -452,14 +454,14 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   const notes: string[] = [];
   // Stage 1: the stylesheet IS the design. Generating it alone keeps all the attention on type, rhythm and colour.
   const css = await stage({
-    model, maxTokens: 9000, label: 'design',
-    system: `You are a senior product designer writing the production stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the complete stylesheet: reset, :root tokens, typography, layout shell, nav, hero, sections, cards, buttons, pricing, testimonial, FAQ, footer, forms, utilities, three breakpoints, reduced-motion. 180-260 lines and it MUST be complete - write fewer states rather than truncating a rule. Every component below is styled here; later stages only add class names you define.`,
+    model, maxTokens: 7000, label: 'design',
+    system: `You are a senior product designer writing the core stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the CORE stylesheet ONLY - reset, :root tokens, fluid type scale, layout shell, nav, hero, section headers, buttons, cards base, footer. 100-140 lines and under 9000 characters. It MUST be complete (close the last rule, never truncate) - a second pass adds pricing, FAQ, forms and utilities.`,
     user: `Brand/site brief: ${prompt}\nChoose the font pairing that fits the brand and include its Google Fonts URL in the "site" object ("fonts").`,
     check: (f, site) => {
       const css = f.find(x => x.path === 'styles.css')?.content ?? '';
-      if (css.length < 5000) return `the stylesheet was only ${css.length} characters; it needs the full design system (reset, tokens, type scale, nav, hero, sections, cards, buttons, forms, footer, breakpoints)`;
+      if (css.length < 4000) return `the stylesheet was only ${css.length} characters; it needs the core design system (reset, tokens, type scale, nav, hero, buttons, footer)`;
       if (!/--/.test(css) || !site?.fonts) return 'the stylesheet had no design tokens or no fonts URL';
-      if ((css.match(/@keyframes/g) ?? []).length < 2) return 'the stylesheet shipped no keyframe animations';
+      if ((css.match(/@keyframes/g) ?? []).length < 1) return 'the stylesheet shipped no keyframe animations';
       if (!/gradient\(/.test(css)) return 'the stylesheet had no gradients for depth';
       return null;
     },
@@ -469,11 +471,11 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   // The first pass sometimes returns a fragment (3-4KB). Rather than ship that or the generic fallback, ask for the
   // remaining components in a second, narrower pass and append it.
   const firstCss = files.find(f => f.path === 'styles.css')?.content ?? '';
-  if (firstCss.length < 9000) {
+  if (firstCss.length < 16000) {
     const extra = await stage({
       label: 'design2', model, maxTokens: 7000,
-      system: `You are a senior product designer completing a marketing stylesheet. Return ONLY additional CSS rules for the components below - no reset, no <html> or <body> rules, no @import, 120-180 lines, complete. Use the same token and class names as the existing file where they exist.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
-      user: `Brand/site brief: ${prompt}\n\nEXISTING stylesheet (extend it, do not repeat it):\n${firstCss.slice(0, 6000)}\n\nWrite the CSS this site still needs: sticky nav, hero, section headers, feature cards, buttons, pricing table, testimonial, FAQ, footer, forms, utilities and three breakpoints.`,
+      system: `You are a senior product designer completing a marketing stylesheet. Return ONLY additional CSS rules for the components below - no reset, no <html> or <body> rules, no @import, 100-140 lines and under 10000 characters, complete and under budget. Use the same token and class names as the existing file where they exist.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
+      user: `Brand/site brief: ${prompt}\n\nEXISTING stylesheet (extend it, do not repeat it):\n${firstCss.slice(0, 7000)}\n\nWrite only the CSS this site still needs: feature grid cards, pricing table, testimonial, FAQ, contact/CTA form, footer columns, utilities and three breakpoints. Skip anything already defined.`,
       check: f => ((f.find(x => x.path === 'styles.css')?.content?.length ?? 0) < 2200 ? 'the stylesheet additions were too short' : null),
     }).catch((e: Error) => { notes.push('design2: ' + e.message.slice(0, 220)); return null; });
     const add = extra?.files.find(f => f.path === 'styles.css')?.content ?? '';
@@ -483,7 +485,8 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   // Stage 2: index.html consumes those classes; it must not invent new ones.
   steps.push('hero');
   const home = await stage({
-    model, maxTokens: 11000, label: 'hero',
+    model, maxTokens: 11000, label: 'hero', rawPath: 'index.html',
+    rawCheck: raw => (/^\s*<!doctype|^\s*<html/i.test(raw) && /<\/html>/i.test(raw) && raw.length > 3000 ? null : 'the answer was an HTML fragment, not a complete page'),
     system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 110 lines and under 7000 characters, complete document${single ? ' (standalone landing page: navigation anchors to sections on this page, never to other .html files)' : ''}, with at least three inline SVG graphics (a hero illustration/mockup, a data-viz sparkline or bars, and icons) and data-reveal attributes on section headers. main.js: ~45 lines of progressive enhancement including an IntersectionObserver that adds .is-visible to [data-reveal] and animated stat counters only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
   }).catch((e: Error) => { notes.push('hero: ' + e.message.slice(0, 220)); return { files: [] as AppFile[], site: undefined }; });
