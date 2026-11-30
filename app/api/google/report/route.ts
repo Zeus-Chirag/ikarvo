@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireActor } from '@/lib/auth';
-import { envValue } from '@/lib/env';
 import { fail, readJson, str } from '@/lib/http';
+import { appCredsMissing } from '@/lib/appcreds';
 import { googleAccess, googleKeys, googleScopes, YOUTUBE_SCOPE } from '@/lib/google';
 import { withTimeout } from '@/lib/integrations';
 export const runtime = 'nodejs';
@@ -9,7 +9,7 @@ export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 const day = (d: number) => new Date(Date.now() - d * 864e5).toISOString().slice(0, 10);
 const SETUP_URL = 'https://console.cloud.google.com/apis/credentials';
-const missingKeys = () => googleKeys.filter(k => !envValue(k));
+
 
 async function g(token: string, url: string, body?: unknown) {
   const r = await fetch(url, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', signal: AbortSignal.timeout(25_000) });
@@ -18,7 +18,7 @@ async function g(token: string, url: string, body?: unknown) {
 /** GET: connection + Search Console sites and GA4 properties. Auth required: this reads the user's private analytics. */
 export async function GET() {
   const actor = await requireActor(); if (actor instanceof NextResponse) return actor;
-  const missing = missingKeys(); const configured = missing.length === 0;
+  const missing = await appCredsMissing(googleKeys); const configured = missing.length === 0;
   if (!configured) return NextResponse.json({ configured, connected: false, missing, setupUrl: SETUP_URL });
   let token: string | null; try { token = await withTimeout(googleAccess(), 15_000, 'Google token refresh timed out.'); } catch (e) { return NextResponse.json({ configured, connected: false, error: e instanceof Error ? e.message : String(e), setupUrl: SETUP_URL }); }
   if (!token) return NextResponse.json({ configured, connected: false, note: 'Google is not connected yet. Press Connect on the Integrations page.' });
@@ -31,7 +31,7 @@ export async function GET() {
 /** POST: 28-day report vs previous 28 days for one Search Console site and/or one GA4 property. */
 export async function POST(req: Request) {
   const actor = await requireActor(); if (actor instanceof NextResponse) return actor;
-  const missing = missingKeys();
+  const missing = await appCredsMissing(googleKeys);
   if (missing.length) return fail(503, `Google is not configured. Add ${missing.join(', ')} at ${SETUP_URL}, then redeploy.`, missing);
   let token: string | null; try { token = await withTimeout(googleAccess(), 15_000, 'Google token refresh timed out.'); } catch (e) { return fail(502, e instanceof Error ? e.message : String(e)); }
   if (!token) return fail(401, 'Connect Google first (or reconnect: access was revoked or expired).');
