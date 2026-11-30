@@ -421,7 +421,7 @@ async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: Ap
   let last: unknown; let prevFinish = ''; let prevLen = 0; let complaint = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     const note = attempt
-      ? `\n\nIMPORTANT: your previous answer was ${complaint ? `rejected because ${complaint}` : prevFinish === 'length' ? 'cut off by the length limit' : 'malformed'}. Return a ${complaint ? 'FULLER, complete' : 'SMALLER, complete'} result now: ${complaint ? 'include every part asked for and keep it under the character budget' : 'fewer files, shorter content, and make sure the JSON closes properly'}.`
+      ? `\n\nIMPORTANT: your previous answer was ${complaint ? `rejected because ${complaint}` : prevFinish === 'length' ? 'cut off by the length limit' : 'malformed'}. Return a COMPLETE but SMALLER result now: ${opts.rawPath ? 'fewer sections, shorter copy, and stop well inside the character budget so the closing tags/braces are included' : 'fewer files, shorter content, and make sure the JSON closes properly'}.`
       : '';
     const { content, finish } = await chat({ system: opts.system + BUDGET + note, user: opts.user, maxTokens: opts.maxTokens, temperature: attempt ? 0.15 : 0.4, json: opts.json ?? true, model: opts.model });
     prevFinish = finish; prevLen = content.length; complaint = '';
@@ -498,7 +498,9 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   steps.push('hero');
   const home = await stage({
     model, maxTokens: 14000, label: 'hero', rawPath: 'index.html',
-    rawCheck: raw => (/^\s*<!doctype|^\s*<html/i.test(raw) && /<\/html>/i.test(raw) && raw.length > 2500 ? null : 'the answer was an HTML fragment, not a complete page'),
+    rawCheck: raw => (/^\s*<!doctype|^\s*<html/i.test(raw)
+      ? (raw.length > 6000 || /<\/html>/i.test(raw) ? null : 'the answer was too short to be the page')
+      : 'the answer was an HTML fragment, not a complete page'),
     system: `You are a senior front-end engineer building a page against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script> (main.js is provided for you - do not write it); a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html']))}\nindex.html: ONE complete page, at most 80 lines and under 5800 characters${single ? ' (standalone landing page: navigation anchors to sections on this page, never to other .html files)' : ''}, with at least three inline SVG graphics (a hero illustration/mockup, a data-viz sparkline or bars, and icons) and data-reveal attributes on section headers.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
   }).catch((e: Error) => { notes.push('hero: ' + e.message.slice(0, 220)); return { files: [] as AppFile[], site: undefined }; });
@@ -822,7 +824,11 @@ function finalise(files: AppFile[], fonts = ''): AppFile[] {
   const linked = cleaned.map(f => f.content.includes('.html"')
     ? { ...f, content: f.content.replace(/href="([^"#:?]+\.html)"/gi, (m, target) => (pages.has(target) ? m : 'href="#"')) }
     : f);
-  return wire(linked.map(f => (f.path === 'styles.css'
+  const repaired = linked.map(f => {
+    if (!/\.html$/i.test(f.path) || /<\/html>/i.test(f.content) || !/^\s*<!doctype|^\s*<html/i.test(f.content)) return f;
+    return { ...f, content: f.content.replace(/\s*$/, '') + (/<\/body>/i.test(f.content) ? '\n</html>' : '\n</body>\n</html>') };
+  });
+  return wire(repaired.map(f => (f.path === 'styles.css'
     ? { ...f, content: f.content + '\n\n/* ---- safety ---- */\nhtml,body{max-width:100%;overflow-x:hidden}\nimg,svg,video,iframe,table,pre{max-width:100%}\n.grid>*,.row>*,.cols>*{min-width:0}\npre,table{overflow-x:auto}' }
     : f)), fonts);
 }
