@@ -414,6 +414,8 @@ type StageOpts = {
   rawPath?: string;
   /** Extra gate for a raw answer (e.g. it must be a whole document, not a fragment). */
   rawCheck?: (content: string) => string | null;
+  /** Set false for stages that answer in plain source (CSS) instead of JSON. */
+  json?: boolean;
 };
 async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: AppFile[] }> {
   let last: unknown; let prevFinish = ''; let prevLen = 0; let complaint = '';
@@ -421,7 +423,7 @@ async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: Ap
     const note = attempt
       ? `\n\nIMPORTANT: your previous answer was ${complaint ? `rejected because ${complaint}` : prevFinish === 'length' ? 'cut off by the length limit' : 'malformed'}. Return a ${complaint ? 'FULLER, complete' : 'SMALLER, complete'} result now: ${complaint ? 'include every part asked for and keep it under the character budget' : 'fewer files, shorter content, and make sure the JSON closes properly'}.`
       : '';
-    const { content, finish } = await chat({ system: opts.system + BUDGET + note, user: opts.user, maxTokens: opts.maxTokens, temperature: attempt ? 0.15 : 0.4, json: true, model: opts.model });
+    const { content, finish } = await chat({ system: opts.system + BUDGET + note, user: opts.user, maxTokens: opts.maxTokens, temperature: attempt ? 0.15 : 0.4, json: opts.json ?? true, model: opts.model });
     prevFinish = finish; prevLen = content.length; complaint = '';
     try {
       const parsed = parseJson<{ site?: Partial<Site>; files: AppFile[] }>(content);
@@ -452,31 +454,40 @@ async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: Ap
 async function buildSite(prompt: string, model?: string, single = false): Promise<BuildResult> {
   const steps: string[] = ['design'];
   const notes: string[] = [];
-  // Stage 1: the stylesheet IS the design. Generating it alone keeps all the attention on type, rhythm and colour.
+  // Stage 0: a tiny brand brief (name, tagline, fonts). Keeping this separate from the stylesheet lets the CSS
+  // stage answer in plain CSS - JSON-escaping a long stylesheet is what used to push it past the provider's cap.
+  const brief = await stage({
+    model, maxTokens: 1200, label: 'brief',
+    system: `You are a brand strategist. Reply with ONLY JSON: {"site":{"name":"...","tagline":"...","description":"...","fonts":"https://fonts.googleapis.com/css2?family=...&display=swap"}}. name is a believable brand name for this brief (never the raw prompt). tagline is one specific sentence under 90 characters. description is one sentence under 160. fonts is a real Google Fonts URL for a considered pairing that fits the brand.`,
+    user: `Brand/site brief: ${prompt}`,
+  }).catch((e: Error) => { notes.push('brief: ' + e.message.slice(0, 220)); return { files: [] as AppFile[], site: undefined }; });
+  const site = siteFrom(brief.site, prompt);
+
+  // Stage 1: the stylesheet IS the design. Generating raw CSS keeps every character of the budget for CSS.
+  const RAW_CSS = (raw: string) => (/[{}]/.test(raw) && !/<\s*(?:html|body|head|div|section)/i.test(raw) ? null : 'the answer was not a plain CSS stylesheet');
   const css = await stage({
-    model, maxTokens: 8000, label: 'design',
-    system: `You are a senior product designer writing the core stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the CORE stylesheet ONLY - reset, :root tokens, fluid type scale, layout shell, nav, hero, section headers, buttons, cards base, footer. 55-75 lines and under 4800 characters. It MUST be complete (close the last rule, never truncate) - a second pass adds feature cards, pricing, FAQ, forms and utilities.`,
-    user: `Brand/site brief: ${prompt}\nChoose the font pairing that fits the brand and include its Google Fonts URL in the "site" object ("fonts").`,
-    check: (f, site) => {
+    model, maxTokens: 7000, label: 'design', rawPath: 'styles.css', rawCheck: RAW_CSS, json: false,
+    system: `You are a senior product designer writing the production stylesheet for a marketing website, for the brand "${site.name}" (${site.tagline}). Write PLAIN CSS only - no HTML, no markdown fences, no explanation.\n${STANDARD}\nWrite the CORE stylesheet ONLY - reset, :root tokens, fluid type scale, layout shell, nav, hero, section headers, buttons, cards base, footer. 55-75 lines and under 5000 characters. It MUST be complete (close the last rule, never truncate) - a second pass adds feature cards, pricing, FAQ, forms and utilities.`,
+    user: `Brand/site brief: ${prompt}`,
+    check: f => {
       const css = f.find(x => x.path === 'styles.css')?.content ?? '';
       if (css.length < 2400) return `the stylesheet was only ${css.length} characters; it needs the core design system (reset, tokens, type scale, nav, hero, buttons, footer)`;
-      if (!/--/.test(css) || !site?.fonts) return 'the stylesheet had no design tokens or no fonts URL';
+      if (!/--[a-z0-9-]+\s*:/.test(css)) return 'the stylesheet had no CSS custom property tokens';
       if ((css.match(/@keyframes/g) ?? []).length < 1) return 'the stylesheet shipped no keyframe animations';
       if (!/gradient\(/.test(css)) return 'the stylesheet had no gradients for depth';
       return null;
     },
   }).catch((e: Error) => { notes.push('design: ' + e.message.slice(0, 220)); return { files: [] as AppFile[], site: undefined }; });
-  const site = siteFrom(css.site, prompt);
   let files = css.files.length ? css.files : [{ path: 'styles.css', content: FALLBACK_CSS }];
   // The first pass sometimes returns a fragment (3-4KB). Rather than ship that or the generic fallback, ask for the
   // remaining components in a second, narrower pass and append it.
   const firstCss = files.find(f => f.path === 'styles.css')?.content ?? '';
   if (firstCss.length < 16000) {
     const extra = await stage({
-      label: 'design2', model, maxTokens: 8000,
-      system: `You are a senior product designer completing a marketing stylesheet. Return ONLY additional CSS rules for the components below - no reset, no <html> or <body> rules, no @import, 70-90 lines and under 6200 characters, complete and under budget. Use the same token and class names as the existing file where they exist.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
-      user: `Brand/site brief: ${prompt}\n\nEXISTING stylesheet (extend it, do not repeat it):\n${firstCss.slice(0, 7000)}\n\nWrite only the CSS this site still needs: feature grid cards, pricing table, testimonial, FAQ, contact/CTA form, footer columns, utilities and three breakpoints. Skip anything already defined.`,
-      check: f => ((f.find(x => x.path === 'styles.css')?.content?.length ?? 0) < 2200 ? 'the stylesheet additions were too short' : null),
+      label: 'design2', model, maxTokens: 8000, rawPath: 'styles.css', rawCheck: RAW_CSS, json: false,
+      system: `You are a senior product designer completing a marketing stylesheet. Reply with PLAIN CSS only - additional rules for the components below, no reset, no html/body rules, no @import, 70-90 lines and under 6500 characters, complete and under budget. Use the same token and class names as the existing file where they exist.\n${STANDARD}`,
+      user: `Brand/site brief: ${prompt}\n\nEXISTING stylesheet (extend it, do not repeat it):\n${firstCss.slice(0, 6000)}\n\nWrite only the CSS this site still needs: feature grid cards, pricing table, testimonial, FAQ, contact/CTA form, footer columns, utilities and three breakpoints. Skip anything already defined.`,
+      check: f => ((f.find(x => x.path === 'styles.css')?.content?.length ?? 0) < 1500 ? 'the stylesheet additions were too short' : null),
     }).catch((e: Error) => { notes.push('design2: ' + e.message.slice(0, 220)); return null; });
     const add = extra?.files.find(f => f.path === 'styles.css')?.content ?? '';
     if (add.trim()) files = [{ path: 'styles.css', content: firstCss + '\n\n/* ---- components ---- */\n' + add }];
@@ -521,7 +532,7 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   const additions = polished?.files.find(f => f.path === 'styles.css')?.content ?? '';
   if (additions.trim()) files = merge(files, [{ path: 'styles.css', content: cssSoFar + '\n\n/* ---- polish ---- */\n' + additions }]);
 
-  return { files: finalise(files), site, steps, notes };
+  return { files: finalise(files, site.fonts), site, steps, notes };
 }
 
 /* ----------------------------------------------------------------- web ----------------------------------------------------------------- */
@@ -714,7 +725,7 @@ export function audit(kind: Kind, files: AppFile[]): string[] {
 
 /** The model forgets the local <link>/<script> wiring surprisingly often; unstyled output is unacceptable, so
  *  guarantee it deterministically instead of hoping the prompt is obeyed. */
-function wire(files: AppFile[]): AppFile[] {
+function wire(files: AppFile[], fonts = ''): AppFile[] {
   const hasCss = files.some(f => f.path === 'styles.css');
   const hasJs = files.some(f => f.path === 'main.js');
   if (hasCss && !hasJs) {
@@ -731,6 +742,9 @@ function wire(files: AppFile[]): AppFile[] {
       return /<html[^>]*>/i.test(html) ? html.replace(/<html[^>]*>/i, m => m + '\n<head>' + tag + '</head>') : tag + html;
     };
     if (hasCss && !/href=["'][^"']*styles\.css["']/i.test(html)) html = addToHead('<link rel="stylesheet" href="styles.css">');
+    if (fonts && /^https?:\/\//.test(fonts) && !/fonts\.googleapis\.com/i.test(html)) {
+      html = addToHead('<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="' + fonts.replace(/"/g, '') + '">');
+    }
     if (js && !/src=["'][^"']*main\.js["']/i.test(html)) {
       const tag = '<script src="main.js" defer></script>';
       html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, '  ' + tag + '\n</body>') : html + tag;
@@ -798,7 +812,7 @@ const MAIN_JS = `(function () {
   });
 })();`;
 
-function finalise(files: AppFile[]): AppFile[] {
+function finalise(files: AppFile[], fonts = ''): AppFile[] {
   const seen = new Set<string>(); const out: AppFile[] = [];
   for (const f of files) { if (seen.has(f.path)) continue; seen.add(f.path); out.push({ path: f.path, content: f.content }); }
   const cleaned = cleanFiles(out);
@@ -809,7 +823,7 @@ function finalise(files: AppFile[]): AppFile[] {
     : f);
   return wire(linked.map(f => (f.path === 'styles.css'
     ? { ...f, content: f.content + '\n\n/* ---- safety ---- */\nhtml,body{max-width:100%;overflow-x:hidden}\nimg,svg,video,iframe,table,pre{max-width:100%}\n.grid>*,.row>*,.cols>*{min-width:0}\npre,table{overflow-x:auto}' }
-    : f)));
+    : f)), fonts);
 }
 
 export async function build(opts: { kind: Kind; prompt: string; model?: string; tier: string }): Promise<BuildResult> {
