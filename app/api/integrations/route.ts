@@ -64,8 +64,7 @@ async function build(actor: Actor, origin: string) {
       const scopes = await googleScopes().catch(() => [] as string[]);
       google = { connected: true, youtube: scopes.includes(YOUTUBE_SCOPE) };
       checks.google = (await verifyIntegration('google', { actor, googleToken: gToken }))!;
-      if (checks.google.ok) google.error = checks.google.detail || undefined;
-      else google.error = checks.google.detail;
+      if (!checks.google.ok) google.error = checks.google.detail;
     }
   }
 

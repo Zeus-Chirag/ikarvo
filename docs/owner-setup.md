@@ -6,16 +6,37 @@ Rules of thumb: add variables in Vercel → Project → Settings → Environment
 
 ## 1. Google Search Console + GA4 (the flagship)
 
-1. console.cloud.google.com → create/select a project (e.g. `ikarvo-prod`).
-2. APIs & Services → Library → enable **Google Search Console API** and **Google Analytics Admin API** + **Google Analytics Data API**.
-3. APIs & Services → OAuth consent screen → External → add scopes:
-   `https://www.googleapis.com/auth/webmasters.readonly` and `https://www.googleapis.com/auth/analytics.readonly`.
-   While the app is in **Testing**, refresh tokens expire after 7 days — publish the app (or add yourself as a test user and reconnect weekly).
-4. Credentials → Create credentials → **OAuth client ID** → Web application.
-   Authorised redirect URI: `https://ikarvo.vercel.app/api/google/callback`
-5. Add to Vercel: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. (`SESSION_SECRET` is already set.)
-6. Redeploy, open Integrations → Google → **Connect** → approve. The pill turns green only after the app has verified access against both APIs (Test button).
-7. Prove the data: open Marketing → Analytics; it shows 28d vs prior 28d Search Console and GA4 numbers.
+Ikarvo ships **product-level OAuth**: you register the Google app once, enter its credentials in the app (Integrations → owner setup → Google), and every customer then only presses **Connect**. Nothing is pasted into env files or Vercel; credentials are sealed (AES-256-GCM) in the owner row of `settings` and resolved server-side before env.
+
+**Already configured on this deployment** (verified end-to-end, pill = Connected, Test = “Read-only access verified against both APIs”):
+
+| Item | Value |
+|---|---|
+| GCP project | `pixeldoctor` (project number `360731802326`) |
+| APIs enabled | Search Console API, Analytics Admin API, Analytics Data API |
+| OAuth client | `360731802326-okcidmabmekabfjr7oistonbsuodt3lm.apps.googleusercontent.com` (secret stored sealed in the app, not in git) |
+| Redirect URI | `https://ikarvo.vercel.app/api/google/callback` |
+| Scopes | `webmasters.readonly`, `analytics.readonly` (`youtube.upload` added only for the YouTube flow) |
+| Consent screen | External · app name **Ikarvo** · support email `chiragkoshti0628@gmail.com` · publishing status **Testing** · 1 test user (`chiragkoshti0628@gmail.com`) |
+
+### Reproducing it on another domain (steps you must do once)
+
+1. console.cloud.google.com → select/create the project (e.g. `ikarvo-prod`).
+2. APIs & Services → Library → enable **Google Search Console API**, **Google Analytics Admin API**, **Google Analytics Data API**.
+3. Google Auth Platform → Branding → External, app name `Ikarvo`, support email, contact email. Audience → add your test users (see limitation below).
+4. Google Auth Platform → Clients (or APIs & Services → Credentials) → **Create client → Web application**.
+   Authorised redirect URI: `https://<your-domain>/api/google/callback`.
+5. In Ikarvo: Integrations → (owner) **Set up Google** → paste Client ID + Client secret → Save. Or `POST /api/integrations/app-credentials` with `{"provider":"google","clientId":"…","clientSecret":"…"}` as the owner. Env vars `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` still work as a fallback for self-hosters, but are not needed.
+6. Integrations → Google → **Connect** → pick account (unverified apps: *Advanced → Go to Ikarvo (unsafe)*)→ tick **Select all** → Continue. The pill turns green only after the app has verified read access against both APIs (Test button).
+7. Prove the data: Marketing → Analytics shows 28d vs prior 28d from Search Console and GA4 (this deployment: `sc-domain:kynthai.app` + GA4 property “Kynthai”).
+
+### Platform limitation to plan around (cannot be coded away)
+
+The consent screen is **External + Testing**, which Google caps at **100 test users**; anyone else pressing Connect sees *“Access blocked: ikarvo.vercel.app has not completed the Google verification process.”* Fix when you have a real domain for the app:
+
+- Move the app to that domain (or keep `*.vercel.app` and accept test-user-only), add it under **Authorized domains**, verify domain ownership (Search Console DNS/TXT), then **Publish app** and submit for verification of the two sensitive scopes (typically days–weeks).
+- Until then: Audience → **Add users** for each pilot customer (up to 100), and keep refreshing. Refresh tokens for Testing apps expire after **7 days** for external users, so pilots must reconnect weekly.
+- The app already handles expiry honestly: `invalid_grant` drops the stale connection and the row asks for Connect again — no silent green.
 
 ## 2. Meta ads (Facebook / Instagram publishing + campaigns)
 
