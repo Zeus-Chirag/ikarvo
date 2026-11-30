@@ -7,22 +7,25 @@ import { fail, readJson, str } from '@/lib/http';
 import { webSearch } from '@/lib/search';
 import { hn, reddit, INTENT } from '@/lib/community';
 import { normalizeUrl, safeFetch } from '@/lib/site';
+import { discoverCompetitors, serverDeps } from '@/lib/competitors';
 
 type Call = { name: string; args?: Record<string, unknown> };
+type Ctx = { name?: string; category?: string; domain?: string; brief?: string };
 const TOOLS = `TOOLS you can call (live data; use them instead of guessing whenever the user asks about competitors, the market, threads, links, rankings or their site):
 - web_search {"q": string} — live web results
-- find_competitors {"name"?: string, "category"?: string} — searches the web for alternatives/competitors of the product
+- find_competitors {"name"?: string, "category"?: string} — searches the web, resolves real company domains and verifies their homepages; returns verified competitors with their real domains
 - community_search {"query": string, "days"?: number} — recent Reddit + Hacker News threads
 - backlink_search {"topic": string} — guest-post, resource-page, listicle and directory opportunities
 - read_site {"url": string} — fetch a page (title, description, headings, text excerpt)
 To call tools, return ONLY {"tool_calls":[{"name":..., "args":{...}}]} (max 3). After you get TOOL RESULTS, answer normally and cite URLs from them.`;
 const clip = (x: unknown, n = 3500) => JSON.stringify(x).slice(0, n);
-async function runTool(c: Call, brief: { name?: string; category?: string }): Promise<string> {
+async function runTool(c: Call, brief: Ctx): Promise<string> {
   const a = c.args ?? {}; const s = (k: string, n = 200) => str(a[k], n);
   try {
     if (c.name === 'web_search') return clip(await webSearch(s('q') || brief.name || '', 8));
-    if (c.name === 'find_competitors') { const n = s('name') || brief.name || '', cat = s('category') || brief.category || '';
-      const hits = (await Promise.all([`${n} alternatives`, `${n} competitors`, `best ${cat || n} tools`].map(q => webSearch(q, 8).catch(() => [])))).flat(); return clip(hits, 6000); }
+    if (c.name === 'find_competitors') {
+      const r = await discoverCompetitors({ name: s('name') || brief.name || '', category: s('category') || brief.category || '', domain: brief.domain || '', brief: brief.brief }, await serverDeps());
+      return clip({ source: r.source, verified: r.verified, checked: r.checked, checkedSites: r.candidates, note: r.note, competitors: r.competitors.map(x => ({ name: x.name, domain: x.domain, why: x.why, verified: x.verified })) }, 6000); }
     if (c.name === 'community_search') { const q = s('query') || brief.name || ''; const d = Math.min(365, Math.max(1, Number(a.days) || 30));
       const [h, r] = await Promise.allSettled([hn(q, d), reddit(q, d)]); const t = [...(h.status === 'fulfilled' ? h.value : []), ...(r.status === 'fulfilled' ? r.value : [])].map(x => ({ src: x.community, title: x.title, url: x.url, intent: INTENT.test(`${x.title} ${x.text}`), at: x.createdAt.slice(0, 10) }));
       return clip(t.sort((x, y) => Number(y.intent) - Number(x.intent)).slice(0, 20)); }
@@ -53,11 +56,11 @@ For paid social, the "meta" tab runs real Meta (Facebook/Instagram) ads: AI audi
 Language: ${str(b.language, 40) || 'English'}. Address the user as ${str(b.callMe, 50) || 'you'}${str(b.role, 100) ? ` (${str(b.role, 100)})` : ''}.
 Return strict JSON: {"reply": markdown string, "actions": [{"label": string, "kind": "${KINDS}", "prompt"?: string, "angle"?: string, "text"?: string, "channel"?: string, "topic"?: string, "goal"?: string, "tab"?: one of ${TABS}}] (0-3 items, only when genuinely useful), "suggestions": [3 short follow-up questions], "memory": string|null (one durable fact about the user/business worth remembering, else null)}`,
       user: `CONTEXT\nBrief:\n${briefText(b.brief)}\n\nDocuments (${str(b.focus, 100) ? `user pointed at: ${str(b.focus, 100)}` : 'all'}):\n${briefText(b.docs).slice(0, 9000)}\n\nMemories:\n${briefText(b.memories).slice(0, 2000)}\nSkills:\n${briefText(b.skills).slice(0, 3000)}\nAgent settings:\n${briefText(b.agents).slice(0, 1500)}\nRESULTS (saved agent output):\n${briefText(b.results).slice(0, 5000)}\nAbout the user: ${str(b.about, 3000)}\nProduct: ${str(pr.name, 100)} | category: ${str(pr.category, 100)} | site: ${str(pr.url, 200)}\n\nCONVERSATION\n${msgs.join('\n')}${extra}` });
-    const bp = { name: str(pr.name, 100), category: str(pr.category, 100) };
+    const bp: Ctx = { name: str(pr.name, 100), category: str(pr.category, 100), domain: str(pr.url, 300), brief: briefText(b.brief) };
     // Obvious live-data questions run their tools up front, so answers never fall back to generic advice.
     const last = String((Array.isArray(b.messages) ? b.messages : []).slice(-1)[0]?.content ?? '').slice(0, 300);
     const auto: Call[] = [];
-    if (/competitor|rival|alternative|vs\b|compare/i.test(last)) auto.push({ name: 'find_competitors', args: {} });
+    if (/competitor|rival|alternative|versus|\bvs\.?\b|compare|comparison|\blandscape\b|market\s*(landscape|map|share|research|analysis)|who (?:else )?(?:is|are) (?:out there|competing)/i.test(last)) auto.push({ name: 'find_competitors', args: {} });
     if (/reddit|hacker ?news|\bhn\b|thread|communit|forum|where .*(customer|user)s?/i.test(last)) auto.push({ name: 'community_search', args: { query: bp.category || bp.name } });
     if (/backlink|guest post|link building|directories|listicle/i.test(last)) auto.push({ name: 'backlink_search', args: { topic: bp.category || bp.name } });
     if (/my (site|website|homepage|landing)/i.test(last) && str(pr.url, 300)) auto.push({ name: 'read_site', args: { url: str(pr.url, 300) } });

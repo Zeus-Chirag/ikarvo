@@ -5,7 +5,8 @@ import Icon from '../Icon';
 import { useWs, ErrorNote, Pill } from '../ws';
 import { api, ApiError, fmtDate } from '@/lib/client/api';
 import type { Doc } from '@/lib/client/store';
-import { useBrand, briefFor, type Brand } from '../growth/useBrand';
+import { useBrand, briefFor, type Brand, type PageSpeed } from '../growth/useBrand';
+import { createPlan, currentWeek, planDone, planProblems, planTotal, routeTask, taskKey } from '../growth/actions';
 import { AGENTS, useSettings, cachedSettings, type Settings, type AgentKey } from '@/lib/client/settings';
 import Onboarding, { type LogLine } from './Onboarding';
 import Chat from './Chat';
@@ -54,7 +55,7 @@ export default function Home() {
   useEffect(() => { loadFeed(); }, [loadFeed, brandId]);
 
   if (loading) return <div className="page"><span className="spin" /></div>;
-  if (adding || !brand) return <Onboarding settings={settings} saveSettings={saveSettings} addMode={!!brand} onDone={() => { setAdding(false); window.dispatchEvent(new Event('ikarvo:brand')); }} onCancel={brand ? () => setAdding(false) : undefined} />;
+  if (adding || !brand) return <Onboarding settings={settings} saveSettings={saveSettings} addMode={!!brand} onOpenPlan={() => { setAdding(false); go('marketing', 'strategy'); }} onDone={() => { setAdding(false); window.dispatchEvent(new Event('ikarvo:brand')); }} onCancel={brand ? () => setAdding(false) : undefined} />;
 
   const switchTo = (id: string) => { localStorage.setItem('ikarvo:activeBrand', id); window.dispatchEvent(new Event('ikarvo:brand')); };
   const why = (e: unknown) => e instanceof ApiError ? e : e;
@@ -73,6 +74,9 @@ export default function Home() {
     try { const r = await api<{ competitors: { name: string; domain: string; why: string }[]; verified: boolean }>('/api/cmo/competitors', { name: brand.docs.product.name, category: brand.docs.product.category, domain: brand.url, brief: briefFor(brand) });
       await save({ ...brand, competitorsFound: r.competitors.map(c => ({ ...c, source: r.verified ? 'search' : 'AI suggestion (unverified)' })) }); toast(`${r.competitors.length} competitors found`); }
     catch (e) { setError(e); } finally { setBusy(''); } }
+  async function makePlan() { if (!brand?.docs) { go('marketing', 'strategy'); return; } setBusy('plan'); setError(null);
+    try { const next = await createPlan(brand); await save({ ...brand, docs: { ...brand.docs, plan: next }, done: [] }); toast(`30-day plan ready · ${planTotal(next)} tasks`); }
+    catch (e) { setError(e); } finally { setBusy(''); } }
   async function addComp() { if (!brand || !newComp.trim()) return; const v = newComp.trim(); const domain = v.replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
     await save({ ...brand, competitorsFound: [...(brand.competitorsFound ?? []), { name: domain.split('.')[0], domain, source: 'added by you' }] }); setNewComp(''); }
   async function upload(files: FileList | null) { if (!brand || !files) return; const added: { name: string; text: string; at: string }[] = []; const skipped: string[] = [];
@@ -82,7 +86,9 @@ export default function Home() {
   const toggle = async (k: AgentKey) => { const s = cachedSettings(); await saveSettings({ ...s, agents: { ...s.agents, [k]: { ...s.agents[k], on: !s.agents[k].on } } as Settings['agents'] }); };
   const agentSetup = (k: AgentKey): string[] => ({ seo: status.github.ok ? [] : ['GitHub (coming soon)'], geo: status.ai.ok ? [] : ['AI (coming soon)'], reddit: status.ai.ok ? [] : ['AI (coming soon)'], x: status.x.ok ? [] : ['X publishing (coming soon)'], linkedin: status.linkedin.ok ? [] : ['LinkedIn publishing (coming soon)'],
     articles: status.ai.ok ? [] : ['AI (coming soon)'], ugc: status.ai.ok ? (status.media.ok ? [] : ['Video rendering (coming soon)']) : ['AI (coming soon)'], influencer: status.youtube.ok || status.xsearch.ok ? [] : ['Creator search (coming soon)'], backlinks: status.search.ok ? [] : ['Web search (coming soon)'], competitors: [], hn: status.ai.ok ? [] : ['AI (coming soon)'] } as Record<AgentKey, string[]>)[k];
-  const d = brand.docs; const ps = brand.pagespeed?.scores; const fileDoc = open === 'file' ? brand.files?.[fileIdx] : null;
+  const d = brand.docs; const psInfo = brand.pagespeed; const ps = psInfo?.scores; const fileDoc = open === 'file' ? brand.files?.[fileIdx] : null;
+  const plan = d?.plan ?? []; const done = brand.done ?? []; const planTot = planTotal(plan); const planFinished = planDone(plan, done);
+  const thisWeek = currentWeek(plan, done); const planIssues = planProblems(plan);
   const docsForChat = Object.fromEntries(DOCS.map(x => [x.name, docValue(brand, x.key)]).filter(([, v]) => v));
 
   return <div className={`cmo ${chatOpen ? '' : 'nochat'}`}>
@@ -90,10 +96,11 @@ export default function Home() {
       <div className="row"><select className="input sm" value={brandId ?? ''} onChange={e => e.target.value === '__add' ? setAdding(true) : switchTo(e.target.value)} aria-label="Website">{brands.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}<option value="__add">+ Add website…</option></select>
         <button className={`btn ghost sm ${showLog ? 'on' : ''}`} onClick={() => setShowLog(!showLog)}><Icon name="build" />Agent log</button></div>
       <div className="scores" data-tour="scores">{ps ? (['performance', 'accessibility', 'bestPractices', 'seo'] as const).map(k => <span key={k} className={`sc ${ps[k] == null ? '' : ps[k]! >= 90 ? 'hi' : ps[k]! >= 50 ? 'mid' : 'lo'}`}><b>{ps[k] ?? '–'}</b>{k === 'bestPractices' ? 'Best practices' : k[0].toUpperCase() + k.slice(1)}</span>)
-        : <button className="btn ghost sm" disabled={busy === 'ps'} onClick={async () => { setBusy('ps'); try { const p = await api<{ scores: Record<string, number | null>; at: string }>('/api/growth/pagespeed', { url: brand.url }); await save({ ...brand, pagespeed: p }); } catch (e) { setError(e); } finally { setBusy(''); } }}>{busy === 'ps' ? 'Measuring…' : 'Measure Lighthouse scores'}</button>}
+        : <button className="btn ghost sm" disabled={busy === 'ps'} onClick={async () => { setBusy('ps'); try { const p = await api<PageSpeed>('/api/growth/pagespeed', { url: brand.url }); await save({ ...brand, pagespeed: p }); } catch (e) { setError(e); } finally { setBusy(''); } }}>{busy === 'ps' ? 'Measuring…' : 'Measure Lighthouse scores'}</button>}
         <button className="btn ghost sm" onClick={() => go('marketing', 'analytics')}>{status.google.ok ? 'Search Console' : 'Connect Google'}</button></div>
       <button className="btn ghost sm" onClick={() => setChatOpen(!chatOpen)}><Icon name="chat" />{chatOpen ? 'Hide chat' : 'Chat'}</button>
     </div>
+    {psInfo && (psInfo.estimated || psInfo.stale) && <p className="small muted" title={psInfo.reason} style={{ margin: '0 0 8px' }}>{psInfo.stale ? 'Scores from the last successful Lighthouse run' : 'Scores estimated locally'} — Google PageSpeed quota unavailable{psInfo.reason ? '.' : ''}</p>}
     {showLog && <div className="agentlog strip">{logs.length ? logs.slice(0, 3).flatMap(l => l.data.lines).slice(-60).map((l, i) => <div key={i} className={`ll ${l.tone}`}><span>{fmtDate(l.at)}</span>{l.text}</div>) : <div className="ll">No runs logged yet.</div>}</div>}
     <ErrorNote error={error} onClose={() => setError(null)} />
     <aside className="ctx" data-tour="context">
@@ -125,9 +132,18 @@ export default function Home() {
       <div className="row between" data-tour="brief"><h2 className="h2 spaced">Daily brief · waiting for you</h2><button className="btn ghost sm icon" onClick={loadFeed} title="Refresh"><Icon name="refresh" /></button></div>
       {!feed.length ? <div className="blank"><h3>Nothing waiting</h3><p>Turn on an agent and open it. Drafts appear here for approval.</p></div>
         : <div className="table">{feed.map(f => <div key={f.table + f.id} className="tr feed"><span className="chip">{f.kind}</span><span><b>{f.title}</b><br /><span className="small muted">{f.detail}</span></span><span className="row">{f.approve && <button className="btn primary sm" onClick={f.approve}>Approve</button>}<button className="btn ghost sm" onClick={() => go('marketing', f.tab)}>Open</button></span></div>)}</div>}
-      {d && <><h2 className="h2 spaced">This week from your plan</h2><div className="table">{d.plan[0]?.actions.map((x, i) => <div key={i} className="tr"><span className="chip">{x.channel}</span><span>{x.task}</span><button className="btn act sm" onClick={() => act({ kind: 'tab', tab: /seo/i.test(x.channel) ? 'crawl' : /reddit|hn|community/i.test(x.channel) ? 'community' : /blog|article/i.test(x.channel) ? 'articles' : 'calendar', from: 'Daily brief' })}>Do it →</button></div>)}</div></>}
+      {d && <><div className="row between"><h2 className="h2 spaced">This week from your plan</h2><button className="btn ghost sm" onClick={() => go('marketing', 'strategy')}>{plan.length ? 'Open plan →' : 'Open strategy →'}</button></div>
+        {plan.length ? <>
+          <p className="small muted">{planFinished}/{planTot} tasks done · {plan.length}/4 weeks{thisWeek?.focus ? ` · This week: ${thisWeek.focus}` : ''}</p>
+          {planIssues.length > 0 && <div className="note setup"><div><strong>Your plan is missing a piece</strong><p>{planIssues.join(' · ')}.</p></div><button className="btn sm" disabled={!!busy} onClick={makePlan}>{busy === 'plan' ? 'Regenerating…' : 'Regenerate plan'}</button></div>}
+          {thisWeek ? <div className="table">{(thisWeek.actions ?? []).map((x, i) => { const key = taskKey(thisWeek.week, i); const isDone = done.includes(key);
+            return <div key={key} className="tr"><label className="task" style={{ border: 0, padding: 0 }}><input type="checkbox" checked={isDone} onChange={() => save({ ...brand, done: isDone ? done.filter(k => k !== key) : [...done, key] })} /><span><span className="chip">{x.channel || 'General'}</span> {x.task} <span className="muted">· {x.effort}</span></span></label><button className="btn act sm" onClick={() => act(routeTask(x.channel, x.task, 'This week from your plan'))}>Do it →</button></div>; })}</div>
+            : <p className="small muted">Every task in the plan is done. Regenerate the plan for the next 30 days.</p>}
+        </> : <div className="blank"><h3>No 30-day plan yet</h3><p>The strategy brief is written, but its plan is empty or missing. Generate just the plan — the rest of the brief is kept.</p>
+          <button className="btn primary" disabled={!!busy} onClick={makePlan}>{busy === 'plan' ? 'Writing the plan…' : 'Generate the 30-day plan'}</button></div>}
+      </>}
     </main>
-    {chatOpen && <Chat brand={brand} docs={docsForChat} settings={settings} onClose={() => setChatOpen(false)} />}
+    {chatOpen && <Chat brand={brand} docs={docsForChat} settings={settings} onPlan={makePlan} onClose={() => setChatOpen(false)} />}
     {open && <div className="drawer" role="dialog" onClick={() => setOpen(null)}><div className="drawer-body" onClick={e => e.stopPropagation()}>
       <div className="row between"><h2 className="h2">{open === 'file' ? fileDoc?.name : DOCS.find(x => x.key === open)?.name}</h2><div className="row">{open !== 'file' && DOCS.find(x => x.key === open)?.gen && <button className="btn ghost sm" disabled={!!busy} onClick={() => genDoc(DOCS.find(x => x.key === open)!.gen!)}>{busy ? 'Regenerating…' : 'Regenerate'}</button>}{open === 'file' && <button className="btn ghost sm" onClick={async () => { await save({ ...brand, files: brand.files!.filter((_, i) => i !== fileIdx) }); setOpen(null); }}>Remove</button>}<button className="btn ghost sm icon" aria-label="Close" onClick={() => setOpen(null)}>×</button></div></div>
       {open === 'file' ? <pre className="code small">{fileDoc?.text}</pre> : <Rich value={docValue(brand, open)} />}

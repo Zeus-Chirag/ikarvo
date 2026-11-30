@@ -17,7 +17,7 @@ export default function Outreach({ mode }: { mode: 'influencers' | 'backlinks' }
   const [query, setQuery] = useState(''); const [min, setMin] = useState(1000); const [max, setMax] = useState(250000);
   const [domain, setDomain] = useState(''); const [competitors, setCompetitors] = useState('');
   const [items, setItems] = useState<Doc<Creator | Site>[]>([]); const [sources, setSources] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null); const [sel, setSel] = useState<string | null>(null);
+  const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null); const [sel, setSel] = useState<string | null>(null); const [lastDraft, setLastDraft] = useState<string | null>(null);
   useEffect(() => { store.list<Creator | Site>(table).then(setItems).catch(() => {}); }, [store, table]);
   useEffect(() => { const d = brand?.docs; if (!d || query) return; setQuery(d.keywords[0]?.keyword ?? d.product.category); setCompetitors(d.competitors.slice(0, 3).map(c => c.name).join(', ')); if (brand?.url) try { setDomain(new URL(brand.url).hostname); } catch {} }, [brand, query]);
   async function find() { setBusy('find'); setError(null);
@@ -27,14 +27,16 @@ export default function Outreach({ mode }: { mode: 'influencers' | 'backlinks' }
       else { const r = await api<{ opportunities: Site[] }>('/api/growth/backlinks', { topic: query, domain, competitors: competitors.split(',').map(s => s.trim()).filter(Boolean) });
         const saved = await Promise.all(r.opportunities.map(o => store.save<Site>('backlinks', { title: o.domain, data: o }))); setItems(saved); toast(`${saved.length} sites found`); }
     } catch (e) { setError(e); } finally { setBusy(''); } }
-  async function draft(it: Doc<Creator | Site>) { setBusy(it.id); setError(null); setSel(it.id);
+  async function draft(it: Doc<Creator | Site>) { setBusy(it.id); setError(null); setSel(it.id); setLastDraft(it.id);
     const d = it.data as Creator & Site; const target = mode === 'influencers' ? `${d.platform} creator ${d.name} (${d.handle}), ${d.followers < 0 ? "audience size unknown" : `${d.followers} followers`}. About: ${d.about}. Recent: ${d.sample}` : `${d.play} opportunity on ${d.domain}: "${d.title}" ${d.url}. ${d.snippet}`;
     try { const r = await api<{ result: Draft }>('/api/growth/outreach', { kind: mode === 'influencers' ? 'influencer' : 'backlink', target, brief: briefFor(brand) });
-      const s = await store.save<Creator | Site>(table, { id: it.id, title: it.title, data: { ...it.data, draft: r.result } }); setItems(x => x.map(y => y.id === s.id ? s : y)); }
+      const dv = r.result;
+      if (!dv?.subject || !dv.message) throw new Error('The outreach draft came back incomplete (no subject or message), so it was not saved. Nothing was charged: try again.');
+      const s = await store.save<Creator | Site>(table, { id: it.id, title: it.title, data: { ...it.data, draft: { ...dv, followUp: dv.followUp ?? '' } } }); setItems(x => x.map(y => y.id === s.id ? s : y)); }
     catch (e) { setError(e); } finally { setBusy(''); } }
   const cur = items.find(i => i.id === sel); const dr = cur?.data.draft;
   const keysOk = mode === 'influencers' ? status.youtube.ok || status.xsearch.ok : status.search.ok;
-  const csv = () => download(`${mode}.csv`, [mode === 'influencers' ? 'platform,name,handle,url,followers,subject,message' : 'play,domain,url,title,subject,message', ...items.map(i => { const d = i.data as Creator & Site; return (mode === 'influencers' ? [d.platform, d.name, d.handle, d.url, d.followers] : [d.play, d.domain, d.url, d.title]).concat([d.draft?.subject ?? '', d.draft?.message ?? '']).map(v => `"${String(v).replace(/"/g, '""')}"`).join(','); })].join('\n'), 'text/csv');
+  const csv = () => download(`${mode}.csv`, [mode === 'influencers' ? 'platform,name,handle,url,followers,subject,message,follow_up' : 'play,domain,url,title,subject,message,follow_up', ...items.map(i => { const d = i.data as Creator & Site; return (mode === 'influencers' ? [d.platform, d.name, d.handle, d.url, d.followers] : [d.play, d.domain, d.url, d.title]).concat([d.draft?.subject ?? '', d.draft?.message ?? '', d.draft?.followUp ?? '']).map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','); })].join('\n'), 'text/csv');
   return <div className="growth">
     <section className="panel">
       <h2 className="h2">{mode === 'influencers' ? 'Creator finder' : 'Backlink opportunities'}</h2>
@@ -47,6 +49,7 @@ export default function Outreach({ mode }: { mode: 'influencers' | 'backlinks' }
       {!keysOk && <p className="small muted">{mode === 'influencers' ? 'Creator search' : 'Site search'} is coming soon.</p>}
       {Object.entries(sources).filter(([, v]) => v !== 'ok').map(([k, v]) => <p key={k} className="small err-text">{k}: {v}</p>)}
       <ErrorNote error={error} onClose={() => setError(null)} />
+      {!!error && lastDraft && <button className="btn sm" disabled={!!busy} onClick={() => { const it = items.find(i => i.id === lastDraft); if (it) draft(it); }}>Try the draft again</button>}
     </section>
     <section className="docs">
       {!items.length ? <div className="blank"><h3>{mode === 'influencers' ? 'Find people your buyers already follow' : 'Find sites that link to tools like yours'}</h3><p>Results are saved, so you can work through them over time.</p></div> : <>
@@ -55,7 +58,7 @@ export default function Outreach({ mode }: { mode: 'influencers' | 'backlinks' }
           <span><b>{mode === 'influencers' ? d.name : d.domain}</b><br /><span className="small muted trunc">{mode === 'influencers' ? `${d.platform === 'youtube' ? 'YouTube' : 'X'} · ${d.handle}` : d.title}</span></span>
           <span className="chip">{mode === 'influencers' ? (d.followers < 0 ? 'size unknown' : n(d.followers)) : d.play}</span>
           <span className="row">{d.draft && <span className="chip good">drafted</span>}<a className="btn ghost sm" href={d.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>Open</a><button className="btn sm" disabled={!!busy} onClick={e => { e.stopPropagation(); draft(i); }}>{busy === i.id ? 'Writing…' : d.draft ? 'Redraft' : 'Draft pitch'}</button></span></div>; })}</div>
-        {dr && <article className="card spaced"><span className="label">Outreach draft · not sent</span><b>{dr.subject}</b><p className="pre">{dr.message}</p><span className="label">Follow-up (send after ~5 days if no reply)</span><p className="pre">{dr.followUp}</p>
+        {dr && <article className="card spaced"><span className="label">Outreach draft · not sent</span>{dr.subject ? <><b>{dr.subject}</b><p className="pre">{dr.message}</p></> : <p className="small muted">This saved draft is incomplete (no subject/message). Draft the pitch again.</p>}{dr.followUp ? <><span className="label">Follow-up (send after ~5 days if no reply)</span><p className="pre">{dr.followUp}</p></> : null}
           <button className="btn sm" onClick={() => { navigator.clipboard.writeText(`Subject: ${dr.subject}\n\n${dr.message}`); toast('Draft copied'); }}><Icon name="copy" />Copy draft</button></article>}
         {cur && <div className="nextbar"><span>Next for {mode === 'influencers' ? (cur.data as Creator).name : (cur.data as Site).domain}</span><Acts items={mode === 'influencers' ? [
           ['Write a sponsored-ad brief', () => act({ kind: 'ad', angle: `Creator-led ad in the style of ${(cur.data as Creator).name} (${(cur.data as Creator).platform}). Audience: ${(cur.data as Creator).about.slice(0, 200)}`, from: 'Creator finder' })],
