@@ -184,7 +184,9 @@ export type Listing = { name: string; tagline: string; description: string; firs
 export const LISTING_LIMITS = { tagline: 60, description: 260 } as const;
 
 /** Minimum counts for a complete Store listing. */
-export const LISTING_MIN = { faq: 3, topics: 2, features: 3, firstComment: 20 } as const;
+export const LISTING_MIN = { faq: 3, topics: 2, features: 3, firstComment: 20, tagline: 8, description: 120 } as const;
+/** A description shorter than this is still usable on a launch page (the hard floor), but a top-up should expand it. */
+const LISTING_DESCRIPTION_FLOOR = 40;
 
 /** `partial` accepts whatever came back so a top-up can fill the gaps; the final pass is always strict. */
 export function normListing(raw: unknown, opts: { partial?: boolean } = {}): Norm<Listing> {
@@ -195,11 +197,11 @@ export function normListing(raw: unknown, opts: { partial?: boolean } = {}): Nor
   const name = text(r.name, 80);
   if (name.length < 2) issues.push('name is missing.');
 
-  const taglineRaw = text(r.tagline, 300);
+  const taglineRaw = text(r.tagline ?? r.shortDescription, 300);
   const tagline = clampText(taglineRaw, LISTING_LIMITS.tagline);
   if (taglineRaw && tagline !== taglineRaw) notes.push(`tagline trimmed to ${LISTING_LIMITS.tagline} characters.`);
 
-  const descRaw = text(r.description, 2000);
+  const descRaw = text(r.description ?? r.desc ?? r.longDescription, 2000);
   const description = clampText(descRaw, LISTING_LIMITS.description);
   if (descRaw && description !== descRaw) notes.push(`description trimmed to ${LISTING_LIMITS.description} characters.`);
 
@@ -211,8 +213,8 @@ export function normListing(raw: unknown, opts: { partial?: boolean } = {}): Nor
   if (faqRaw.length && faq.length < faqRaw.length) notes.push(`${faqRaw.length - faq.length} incomplete FAQ pair(s) dropped.`);
 
   if (!opts.partial) {
-    if (tagline.length < 8) issues.push('tagline is missing or too short.');
-    if (description.length < 40) issues.push('description is missing or too short.');
+    if (tagline.length < LISTING_MIN.tagline) issues.push('tagline is missing or too short.');
+    if (description.length < LISTING_DESCRIPTION_FLOOR) issues.push('description is missing or too short.');
     if (firstComment.length < LISTING_MIN.firstComment) issues.push('firstComment (the maker comment) is missing.');
     if (topics.length < LISTING_MIN.topics) issues.push(`only ${topics.length} topic(s); at least ${LISTING_MIN.topics} are required.`);
     if (features.length < LISTING_MIN.features) issues.push(`only ${features.length} feature bullet(s); at least ${LISTING_MIN.features} are required.`);
@@ -568,22 +570,35 @@ export async function generateSocialCalendar(o: GenerateDeps & { days: number; s
   return socialFailure(days, final.value.posts.length, final.issues.join(' '));
 }
 
-type ListingTopUpShape = { faq: { q: string; a: string }[]; topics: string[]; features: string[]; firstComment: string };
+type ListingTopUpShape = { tagline: string; description: string; faq: { q: string; a: string }[]; topics: string[]; features: string[]; firstComment: string };
+type ListingGap = { tagline: boolean; description: boolean; faq: number; topics: number; features: number; firstComment: boolean };
 
-const normListingTopUp = (missing: { faq: number; topics: number; features: number; firstComment: boolean }) => (raw: unknown): Norm<ListingTopUpShape> => {
+const normListingTopUp = (missing: ListingGap) => (raw: unknown): Norm<ListingTopUpShape> => {
   const r = isRec(raw) ? raw : {};
+  const tagline = clampText(text(r.tagline ?? r.shortDescription, 300), LISTING_LIMITS.tagline);
+  const description = clampText(text(r.description ?? r.desc ?? r.longDescription, 2000), LISTING_LIMITS.description);
   const faq = recs(r.faq).map(f => ({ q: text(f.q ?? f.question, 200), a: text(f.a ?? f.answer, 1200) })).filter(f => f.q && f.a).slice(0, Math.max(2, missing.faq + 2));
   const topics = textList(r.topics, 40, 10).slice(0, Math.max(1, missing.topics + 2));
   const features = textList(r.features, 140, 20).slice(0, Math.max(1, missing.features + 2));
-  const firstComment = text(r.firstComment, 400);
-  const ok = !!(faq.length || topics.length || features.length || firstComment);
-  return { ok, value: { faq, topics, features, firstComment }, issues: ok ? [] : ['The top-up answer had no FAQ pairs, topics, features or firstComment.'], notes: [] };
+  const firstComment = text(r.firstComment, 2000);
+  const ok = !!(tagline || description || faq.length || topics.length || features.length || firstComment);
+  return { ok, value: { tagline, description, faq, topics, features, firstComment }, issues: ok ? [] : ['The top-up answer had no tagline, description, FAQ pairs, topics, features or firstComment.'], notes: [] };
+};
+
+/** Keep the best (longest) usable description: a short-but-valid first answer is expanded, never discarded. */
+const bestDescription = (current: string, incoming: string): string => {
+  const a = clampText(current, LISTING_LIMITS.description);
+  const b = clampText(incoming, LISTING_LIMITS.description);
+  const usable = [a, b].filter(x => x.length >= LISTING_DESCRIPTION_FLOOR);
+  if (usable.length) return usable.sort((x, y) => y.length - x.length)[0];
+  return b.length > a.length ? b : a;
 };
 
 /**
- * Store listing with one bounded top-up. Name/tagline/description are kept from the first answer; one small
- * follow-up call fills only the missing FAQ pairs / topics / features / maker comment, then the merged listing
- * is validated strictly. Provider errors pass through; a persistent shortfall is the honest 422.
+ * Store listing with one bounded top-up. A short first answer is not thrown away: one small follow-up call
+ * names every still-missing field with its exact requirement (tagline 8-60, description 120-260, >=3 FAQ,
+ * >=2 topics, >=3 features, maker comment), the answers are merged (the best/longest description wins), and
+ * only then is the listing validated strictly. Provider errors pass through; a persistent shortfall is the 422.
  */
 export async function generateListingDoc(o: GenerateDeps & { system: string; user: string; maxTokens: number }): Promise<GenerateValidatedResult<Listing>> {
   const first = await generateValidated<Listing>({
@@ -593,27 +608,35 @@ export async function generateListingDoc(o: GenerateDeps & { system: string; use
   if (!first.ok) return first;
   const notes = [...first.notes];
   let l = first.value;
-  const gap = () => ({
+  const gap = (): ListingGap => ({
+    tagline: l.tagline.length < LISTING_MIN.tagline,
+    description: l.description.length < LISTING_MIN.description,
     faq: Math.max(0, LISTING_MIN.faq - l.faq.length),
     topics: Math.max(0, LISTING_MIN.topics - l.topics.length),
     features: Math.max(0, LISTING_MIN.features - l.features.length),
     firstComment: l.firstComment.length < LISTING_MIN.firstComment,
   });
   const m = gap();
-  if (m.faq || m.topics || m.features || m.firstComment) {
+  const missingFields = [
+    m.tagline ? 'tagline' : '', m.description ? 'description' : '', m.faq ? 'faq' : '',
+    m.topics ? 'topics' : '', m.features ? 'features' : '', m.firstComment ? 'firstComment' : '',
+  ].filter(Boolean);
+  if (missingFields.length) {
     const ask = [
-      m.faq ? `exactly ${m.faq} FAQ pair(s) (a real question and a useful answer)` : '',
-      m.topics ? `exactly ${m.topics} topic(s)` : '',
-      m.features ? `exactly ${m.features} feature bullet(s)` : '',
-      m.firstComment ? 'one firstComment (the maker comment, at least 20 characters)' : '',
+      m.tagline ? 'one tagline of 8-60 characters under "tagline"' : '',
+      m.description ? `one description of 120-260 characters under "description" (currently ${l.description ? `${l.description.length} characters, too short` : 'missing'})` : '',
+      m.faq ? `exactly ${m.faq} FAQ pair(s) under "faq" as objects {"q":string,"a":string}` : '',
+      m.topics ? `exactly ${m.topics} topic(s) under "topics"` : '',
+      m.features ? `exactly ${m.features} feature bullet(s) under "features"` : '',
+      m.firstComment ? 'one firstComment under "firstComment" (the maker comment, 20+ characters)' : '',
     ].filter(Boolean).join('; ');
     const top = await generateValidated<ListingTopUpShape>({
-      what: 'listing detail top-up', maxTokens: Math.min(1200, Math.max(600, Math.round(o.maxTokens * 0.6))), attempts: 2,
-      system: `${o.system}\n\nThis is a TOP-UP request for an existing listing. Return ONLY the missing fields; do not repeat what already exists.`,
-      user: `${o.user}\n\nAn earlier answer produced a listing with ${l.faq.length} FAQ pair(s), ${l.topics.length} topic(s), ${l.features.length} feature bullet(s) and ${l.firstComment.length >= LISTING_MIN.firstComment ? 'a usable' : 'no usable'} firstComment.\nWrite ${ask}.\nReturn ONLY JSON shaped exactly like {"faq":[{"q":string,"a":string}],"topics":[string],"features":[string],"firstComment":string}.`,
+      what: 'listing detail top-up', maxTokens: Math.min(1400, Math.max(800, Math.round(o.maxTokens * 0.75))), attempts: 2,
+      system: `${o.system}\n\nThis is a TOP-UP request for an existing listing. Return ONLY the missing fields, under these exact JSON keys: tagline, description, faq, topics, features, firstComment. Do not repeat existing content and do not rename the fields.`,
+      user: `${o.user}\n\nAn earlier answer produced a listing with: name "${l.name}", ${l.tagline ? `tagline (${l.tagline.length} chars)` : 'no tagline'}, ${l.description ? `description (${l.description.length} chars${l.description.length < LISTING_MIN.description ? ', too short' : ''})` : 'no description'}, ${l.topics.length} topic(s), ${l.features.length} feature bullet(s), ${l.faq.length} FAQ pair(s) and ${l.firstComment.length >= LISTING_MIN.firstComment ? 'a usable' : 'no usable'} firstComment.\nWrite only these missing fields: ${missingFields.join(', ')}.\nRequirements: ${ask}.\nReturn ONLY JSON shaped exactly like {"tagline":string,"description":string,"faq":[{"q":string,"a":string}],"topics":[string],"features":[string],"firstComment":string}.`,
       generate: o.generate, parse: o.parse, norm: normListingTopUp(m),
     });
-    if (top.ok && (top.value.faq.length || top.value.topics.length || top.value.features.length || top.value.firstComment)) {
+    if (top.ok && (top.value.tagline || top.value.description || top.value.faq.length || top.value.topics.length || top.value.features.length || top.value.firstComment)) {
       const uniqText = (base: string[], extra: string[], cap: number) => {
         const seen = new Set(base.map(keyOf));
         const out = [...base];
@@ -622,12 +645,14 @@ export async function generateListingDoc(o: GenerateDeps & { system: string; use
       };
       l = {
         ...l,
+        tagline: l.tagline.length >= LISTING_MIN.tagline ? l.tagline : (top.value.tagline || l.tagline),
+        description: bestDescription(l.description, top.value.description),
         topics: uniqText(l.topics, top.value.topics, 5),
         features: uniqText(l.features, top.value.features, 10),
         faq: l.faq.concat(top.value.faq.filter(f => !l.faq.some(x => keyOf(x.q) === keyOf(f.q)))).slice(0, 8),
         firstComment: l.firstComment.length >= LISTING_MIN.firstComment ? l.firstComment : (top.value.firstComment || l.firstComment),
       };
-      notes.push('Added the missing FAQ pairs / topics / features in a targeted top-up.');
+      notes.push(`Added the missing listing details (${missingFields.join(', ')}) in a targeted top-up.`);
       notes.push(...top.notes);
     } else if (!top.ok && (top.status === 429 || top.status >= 500)) {
       return top;

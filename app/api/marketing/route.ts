@@ -11,10 +11,10 @@ export const maxDuration = 90;
 const SHAPES: Record<string, string> = {
   campaign: `{"positioning":string,"headline":string,"subhead":string,"angles":[{"name":string,"message":string}] (at least 2),"emails":[{"subject":string,"body":string}] (exactly N emails, see below),"adCopy":[{"platform":string,"primary":string,"headline":string}] (at least 3)}`,
   social: `{"posts":[{"channel":"X"|"LinkedIn"|"Instagram"|"TikTok"|"Threads"|"Bluesky"|"Facebook","dayOffset":number,"time":"HH:MM","text":string,"hashtags":[string]}]} (N posts spread over dayOffset 0..days-1, channel-native length and voice)`,
-  listing: `{"name":string,"tagline":string (<=60 chars),"description":string (<=260 chars),"firstComment":string,"topics":[string] (2-5),"features":[string] (at least 3),"faq":[{"q":string,"a":string}] (at least 3)}`,
+  listing: `{"name":string,"tagline":string (8-60 chars),"description":string (120-260 chars, a real launch-page paragraph),"firstComment":string (the maker comment, 20+ chars),"topics":[string] (2-5),"features":[string] (at least 3),"faq":[{"q":string,"a":string}] (at least 3)}`,
 };
 // First-attempt output budget per shape; the repair retry uses 60% of this.
-const BUDGET: Record<string, number> = { campaign: 3500, social: 3000, listing: 1600 };
+const BUDGET: Record<string, number> = { campaign: 3500, social: 3000, listing: 1800 };
 const WHAT: Record<string, string> = { campaign: 'campaign', social: 'social calendar', listing: 'launch listing' };
 
 export async function POST(req: Request) {
