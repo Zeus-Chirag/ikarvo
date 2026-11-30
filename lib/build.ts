@@ -139,7 +139,73 @@ tbody tr:hover{background:var(--surface-2)}
 @media (max-width:1024px){:root{--wrap:900px}.hero{grid-template-columns:1fr}}
 @media (max-width:860px){nav{min-height:60px;gap:14px}nav a:not(.wordmark):not(.btn):nth-child(n+3){display:none}section{padding-block:clamp(44px,7vw,72px)}}
 @media (max-width:560px){:root{--pad:20px}h1{max-width:14ch}.hero{padding-block:44px 40px}nav .btn{width:100%}.row>.btn{flex:1 1 auto}footer .cols{grid-template-columns:1fr 1fr}}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}[data-reveal]{opacity:1;transform:none}}`;
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}[data-reveal]{opacity:1;transform:none}}
+
+/* ---- marketing visuals: a real hero, motion and depth, not just text ---- */
+.site-head{position:sticky;top:0;z-index:40;background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.site-head .wrap{display:flex;align-items:center;gap:24px;min-height:64px}
+.site-head nav{display:flex;align-items:center;gap:22px;margin-left:auto}
+.site-head nav a{color:var(--muted);font-size:.95rem}
+.site-head nav a:hover{color:var(--text)}
+.menu-toggle{display:none;margin-left:auto;background:none;border:1px solid var(--line);border-radius:10px;padding:8px;color:var(--text)}
+.hero{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:clamp(28px,5vw,64px);align-items:center;padding-block:clamp(56px,8vw,104px)}
+.hero-copy h1{font:600 var(--step-4)/1.05 var(--font-display);letter-spacing:-.03em;text-wrap:balance;margin:14px 0 16px}
+.lede{font-size:var(--step-1);line-height:1.6;color:var(--muted);max-width:52ch}
+.hero .row{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.proof{list-style:none;display:flex;gap:20px;flex-wrap:wrap;margin-top:22px;padding:0;color:var(--muted);font-size:.85rem}
+.proof li::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:8px;vertical-align:middle}
+.hero-visual{position:relative}
+.window{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-2);overflow:hidden;animation:floaty 9s ease-in-out infinite}
+.win-bar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--surface-2);font-size:.8rem;color:var(--muted)}
+.dots{display:inline-flex;gap:5px}
+.dots i{width:8px;height:8px;border-radius:50%;background:var(--line);display:block}
+.win-pill{margin-left:auto;background:var(--accent-2);color:var(--accent);border-radius:999px;padding:2px 9px;font-size:.72rem;font-weight:600}
+.win-body{padding:16px}
+.chart{width:100%;height:auto;color:var(--accent);display:block}
+.win-rows{display:grid;gap:8px;margin-top:14px}
+.win-rows div{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.win-rows i{width:22px;height:22px;border-radius:7px;background:var(--accent-2);display:block}
+.win-rows span{height:7px;border-radius:99px;background:linear-gradient(90deg,var(--line),color-mix(in srgb,var(--line) 40%,transparent))}
+.win-rows b{font-size:.82rem}
+.float-card{position:absolute;right:-10px;bottom:-18px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-2);padding:12px 16px;display:grid;gap:2px;animation:floaty 7s ease-in-out .6s infinite}
+.float-card b{font:600 1.35rem/1 var(--font-display)}
+.float-card span{font-size:.75rem;color:var(--muted)}
+.marquee{overflow:hidden;border-block:1px solid var(--line);background:var(--surface-2)}
+.marquee-track{display:flex;gap:clamp(28px,4vw,56px);padding:16px 0;width:max-content;animation:marquee 26s linear infinite}
+.marquee-track span{font:600 var(--step-1)/1 var(--font-display);color:var(--muted);opacity:.65;white-space:nowrap}
+.stats-band{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;align-items:center;padding-block:clamp(48px,6vw,80px)}
+.stats-band strong{display:block;font:600 var(--step-3)/1 var(--font-display);letter-spacing:-.02em}
+.stats-band span{display:block;color:var(--muted);font-size:.92rem;margin-top:6px;max-width:24ch}
+.spark{grid-column:1/-1;width:100%;height:52px;color:var(--accent)}
+.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.feat{padding:22px}
+.feat .ic{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:11px;background:var(--accent-2);color:var(--accent);margin-bottom:14px}
+.feat h3{font-size:1.05rem;margin:0 0 6px}
+.highlight{position:relative;border-color:var(--accent);box-shadow:var(--shadow-2)}
+.highlight .badge{position:absolute;top:-11px;left:20px;background:var(--accent);color:var(--accent-ink);border-radius:999px;padding:3px 10px;font-size:.72rem;font-weight:600}
+.cta-band{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr);gap:clamp(24px,4vw,48px);align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:clamp(24px,4vw,44px);margin-block:clamp(32px,5vw,64px);box-shadow:var(--shadow-1)}
+.cta-band h2{margin:6px 0 8px}
+details{border-top:1px solid var(--line);padding:14px 0}
+details summary{cursor:pointer;font-weight:600;list-style:none;display:flex;justify-content:space-between;gap:12px}
+details summary::-webkit-details-marker{display:none}
+details summary::after{content:"+";color:var(--muted)}
+details[open] summary::after{content:"–"}
+details p{margin:10px 0 0;color:var(--muted);max-width:70ch}
+.site-foot{border-top:1px solid var(--line);background:var(--surface-2);margin-top:clamp(40px,6vw,80px);padding-block:clamp(32px,4vw,48px) 20px}
+.foot-grid{display:grid;grid-template-columns:1.4fr repeat(3,minmax(0,1fr));gap:24px}
+.foot-grid b{display:block;margin-bottom:10px;font-size:.9rem}
+.foot-grid a{display:block;color:var(--muted);font-size:.9rem;padding:3px 0}
+.foot-grid a:hover{color:var(--text)}
+.legal{margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}
+[data-reveal]{opacity:0;transform:translateY(18px);transition:opacity .6s var(--ease),transform .6s var(--ease)}
+[data-reveal].is-visible{opacity:1;transform:none}
+@keyframes floaty{50%{transform:translateY(-10px)}}
+@keyframes marquee{to{transform:translateX(-50%)}}
+@keyframes revealUp{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@media (max-width:900px){.hero{grid-template-columns:1fr}.hero-visual{order:-1}.cta-band{grid-template-columns:1fr}.stats-band{grid-template-columns:1fr 1fr}.site-head nav{display:none}.site-head nav.open{display:flex;position:absolute;top:64px;left:0;right:0;flex-direction:column;align-items:flex-start;gap:4px;background:var(--surface);border-bottom:1px solid var(--line);padding:16px clamp(20px,5vw,48px)}.menu-toggle{display:inline-flex}.foot-grid{grid-template-columns:1fr 1fr}.grid.three{grid-template-columns:1fr}}
+@media (max-width:560px){.stats-band{grid-template-columns:1fr}.float-card{display:none}}
+@media (prefers-reduced-motion:reduce){.window,.float-card,.marquee-track{animation:none}[data-reveal]{opacity:1;transform:none}}
+`;
 
 
 /** Shipped when the screen stage keeps getting truncated: a real, working shell built from the same tokens. */
@@ -194,33 +260,87 @@ export default function Page() {
 
 /** Shipped when the hero stage keeps getting truncated: a complete page written against FALLBACK_CSS. */
 function fallbackSiteHtml(site: Site, prompt: string): string {
-  const n = site.name, t = site.tagline || prompt;
-  const cards = [
+  const n = site.name, t = site.tagline || headlineFrom(prompt);
+  const fonts = /^https?:\/\//.test(site.fonts) ? `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${site.fonts.replace(/"/g, '')}">` : '';
+  const icons = [
+    '<path d="M4 19V9m5 10V5m5 14v-7m5 7V8"/>',
+    '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+    '<path d="M3 7l9-4 9 4-9 4-9-4Zm0 6l9 4 9-4M3 18l9 4 9-4"/>',
+    '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.3l6.1-.7L12 3Z"/>',
+    '<path d="M12 3l7 3v6c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6l7-3Z"/><path d="M9 12l2 2 4-4"/>',
+    '<path d="M4 12a8 8 0 1 1 16 0v5a3 3 0 0 1-3 3h-2"/><path d="M8 13a4 4 0 0 1 8 0"/>',
+  ];
+  const feats = [
     ['Built for the work', 'Everything your team needs in one place, without the tab juggling.'],
     ['Fits how you already work', 'Start in minutes. No migration project, no consultants, no downtime.'],
     ['Clear when it matters', 'One view of what changed, what it cost and what to do next.'],
     ['Faster every week', 'Small improvements shipped continuously, not once a quarter.'],
     ['Made to be trusted', 'SSO, audit history and data export as standard on every plan.'],
     ['Support that answers', 'Real people, not a queue, from your first day.'],
-  ].map(([h, p]) => `<article class="card"><h3>${h}</h3><p>${p}</p></article>`).join('\n');
+  ].map(([h, c], i) => `<article class="card feat" data-reveal="up"><span class="ic"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[i]}</svg></span><h3>${h}</h3><p>${c}</p></article>`).join('\n');
+  const marquee = ['Northwind', 'Ledgerly', 'Fieldnote', 'Slow Flow', 'Ember & Oak', 'Harbor', 'Kindred', 'Atlas'].map(x => `<span>${x}</span>`).join('');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${n} - ${t}</title><meta name="description" content="${t}">
+<title>${n} - ${t}</title><meta name="description" content="${t}">${fonts}
 <link rel="stylesheet" href="styles.css"></head>
 <body>
-<header><nav class="wrap"><a href="#" class="wordmark">${n}</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a><a class="btn primary" href="#start">Get started</a></nav></header>
-<main>
-  <section class="hero wrap"><p class="kicker">${n}</p><h1>${t}</h1><p>${prompt}. One place for the work, the numbers and the decisions that follow.</p>
-    <div class="row"><a class="btn primary" href="#start">Start free</a><a class="btn" href="#features">See how it works</a></div>
-    <ul class="row small muted"><li>No card required</li><li>Set up in 5 minutes</li><li>Cancel anytime</li></ul></section>
-  <section id="features" class="wrap"><h2>Why teams switch</h2><div class="grid">${cards}</div></section>
-  <section id="numbers" class="wrap"><h2>The numbers</h2><div class="grid"><div class="card"><strong>4.2h</strong><p>saved per person each week</p></div><div class="card"><strong>94%</strong><p>of work completed on the first pass</p></div><div class="card"><strong>18k</strong><p>teams running on ${n}</p></div></div></section>
-  <section id="pricing" class="wrap"><h2>Simple pricing</h2><div class="grid"><div class="card"><h3>Starter</h3><p class="price">$0</p><p>For trying it out.</p><a class="btn" href="#start">Start free</a></div><div class="card"><h3>Team</h3><p class="price">$29</p><p>Per person, per month.</p><a class="btn primary" href="#start">Choose Team</a></div><div class="card"><h3>Scale</h3><p class="price">$79</p><p>For larger teams.</p><a class="btn" href="#start">Talk to us</a></div></div></section>
-  <section id="start" class="wrap"><h2>Start today</h2><p>Tell us what you are working on and we will set up your workspace.</p>
-    <form class="form" novalidate><label>Work email<input type="email" name="email" placeholder="you@company.com" required></label><button class="btn primary" type="submit">Request access</button><p class="small muted" data-note></p></form></section>
-  <section id="faq" class="wrap"><h2>Questions</h2><div class="grid"><div class="card"><h3>Can I import my data?</h3><p>Yes - CSV, and a one-click importer for the tools you left.</p></div><div class="card"><h3>Is there a free plan?</h3><p>Yes, and it does not expire. Upgrade only when the team asks.</p></div><div class="card"><h3>Who owns the data?</h3><p>You do. Export everything at any time.</p></div></div></section>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-head"><div class="wrap"><a href="#" class="wordmark">${n}</a>
+  <button class="menu-toggle" data-menu-toggle aria-expanded="false" aria-label="Menu"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <nav aria-label="Main"><a href="#features">Features</a><a href="#numbers">Results</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a><a class="btn primary" href="#start">Get started</a></nav></div></header>
+<main id="main">
+  <section class="hero wrap" data-reveal="up">
+    <div class="hero-copy">
+      <p class="kicker">${n}</p>
+      <h1>${t}</h1>
+      <p class="lede">One place for the work, the numbers and the decisions that follow. Set up in an afternoon, not a quarter.</p>
+      <div class="row"><a class="btn primary" href="#start">Start free</a><a class="btn ghost" href="#features">See how it works</a></div>
+      <ul class="proof"><li>No card required</li><li>Set up in 5 minutes</li><li>Cancel anytime</li></ul>
+    </div>
+    <div class="hero-visual" aria-hidden="true">
+      <div class="window">
+        <div class="win-bar"><span class="dots"><i></i><i></i><i></i></span><b>${n}</b><span class="win-pill">Live</span></div>
+        <div class="win-body">
+          <svg class="chart" viewBox="0 0 320 150" role="img" aria-label="Growth chart">
+            <defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+            <path d="M0 120 L40 104 L80 110 L120 82 L160 88 L200 58 L240 64 L280 30 L320 22 L320 150 L0 150 Z" fill="url(#fill)"/>
+            <path d="M0 120 L40 104 L80 110 L120 82 L160 88 L200 58 L240 64 L280 30 L320 22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="280" cy="30" r="4.5" fill="currentColor"/>
+          </svg>
+          <div class="win-rows"><div><i></i><span></span><b>2.4x</b></div><div><i></i><span></span><b>18k</b></div><div><i></i><span></span><b>94%</b></div></div>
+        </div>
+      </div>
+      <div class="float-card"><b>+38%</b><span>this week</span></div>
+    </div>
+  </section>
+  <div class="marquee" aria-hidden="true"><div class="marquee-track">${marquee}${marquee}</div></div>
+  <section id="features" class="wrap" data-reveal="up"><p class="kicker">Features</p><h2>Why teams switch</h2><div class="grid">${feats}</div></section>
+  <section id="numbers" class="wrap stats-band" data-reveal="up">
+    <div><strong data-count="4.2">0</strong><span>hours saved per person each week</span></div>
+    <div><strong data-count="94" data-suffix="%">0</strong><span>of work completed on the first pass</span></div>
+    <div><strong data-count="18" data-suffix="k">0</strong><span>teams running on ${n}</span></div>
+    <svg class="spark" viewBox="0 0 160 48" aria-hidden="true"><path d="M0 40 L20 32 L40 34 L60 22 L80 26 L100 14 L120 18 L140 8 L160 4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+  </section>
+  <section id="pricing" class="wrap" data-reveal="up"><p class="kicker">Pricing</p><h2>Simple plans, no surprises</h2>
+    <div class="grid three">
+      <article class="card"><h3>Starter</h3><p class="price">$0</p><p>For trying it out on one project.</p><a class="btn ghost" href="#start">Start free</a></article>
+      <article class="card highlight"><span class="badge">Most popular</span><h3>Team</h3><p class="price">$29</p><p>Per person, per month. Everything in Starter.</p><a class="btn primary" href="#start">Choose Team</a></article>
+      <article class="card"><h3>Scale</h3><p class="price">$79</p><p>SSO, audit history and a named contact.</p><a class="btn ghost" href="#start">Talk to us</a></article>
+    </div></section>
+  <section id="start" class="wrap cta-band" data-reveal="up"><div><p class="kicker">Start today</p><h2>Bring your first project</h2><p>Tell us what you are working on and we will set up your workspace the same day.</p></div>
+    <form class="form" novalidate><label>Work email<input type="email" name="email" placeholder="you@company.com" required></label><button class="btn primary" type="submit">Request access</button><p class="small muted form-note" aria-live="polite"></p></form></section>
+  <section id="faq" class="wrap" data-reveal="up"><p class="kicker">FAQ</p><h2>Questions</h2>
+    <details><summary>Can I import my data?</summary><p>Yes - CSV, and a one-click importer for the tools you left behind.</p></details>
+    <details><summary>Is there a free plan?</summary><p>Yes, and it does not expire. Upgrade only when the team asks.</p></details>
+    <details><summary>Who owns the data?</summary><p>You do. Export everything at any time.</p></details>
+    <details><summary>How is billing handled?</summary><p>Monthly or annual, per person, cancel from the admin settings.</p></details></section>
 </main>
-<footer><div class="wrap"><p>${n} - ${t}</p><p class="small">(c) ${new Date().getFullYear()} ${n}. All rights reserved.</p></div></footer>
+<footer class="site-foot"><div class="wrap foot-grid">
+  <div><b>${n}</b><p class="small muted">${t}</p></div>
+  <div><b>Product</b><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></div>
+  <div><b>Company</b><a href="#start">Contact</a><a href="#numbers">Results</a></div>
+  <div><b>Legal</b><a href="#">Privacy</a><a href="#">Terms</a></div>
+</div><div class="wrap small muted legal">(c) ${new Date().getFullYear()} ${n}. All rights reserved.</div></footer>
 <script src="main.js" defer></script>
 </body></html>`;
 }
@@ -247,13 +367,40 @@ function filesFrom(input: unknown): AppFile[] {
   return out;
 }
 
+/** A plausible brand name and headline from a brief, so a fallback page never prints the raw prompt. */
+const FILLER = /^(a|an|the|simple|landing|page|site|website|web|app|mobile|saas|tool|platform|product|service|dashboard|interface|for|that|which|with|into|from|of|in|and|or|to|your|their|our|it|its|is|are|be|can|will|so|very|really|easy|easily|beautiful|modern|clean|minimal|premium|professional|store|button|buttons|hero|grid|home|screen|screens|view|section|selected|opening|spring|summer|winter|fall|autumn|soon|today)$/i;
+const TYPEHEAD = /^((simple|modern|minimal|premium|beautiful|clean|single[- ]page|one[- ]page|multi[- ]page)\s+)*((saas|marketing|product|business|portfolio|waitlist|startup|company)\s+)?((landing|home)\s+page|website|web app|site|app)\s+/i;
+const VERBS = /^(turns|helps|tracks|manages|builds|makes|sells|plans|finds|organi[sz]es|automates|keeps|gives|brings|connects|shows|teaches|reminds)\b/i;
+function brandFrom(prompt: string) {
+  const quoted = prompt.match(/["“]([A-Za-z0-9][^"”]{1,30})["”]/);
+  const named = prompt.match(/\b(?:called|named)\s+([A-Z][A-Za-z0-9&.\-]{1,24})/);
+  const direct = (quoted?.[1] ?? named?.[1] ?? '').trim();
+  if (direct) return direct;
+  const words = prompt.replace(/["“][^"”]{1,40}["”]/g, ' ').replace(/[^A-Za-z0-9\s-]/g, ' ').split(/\s+/)
+    .filter(w => w.length > 2 && !FILLER.test(w) && !VERBS.test(w)).slice(-2);
+  const name = words.map(w => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+  return (name || 'Northwind').slice(0, 30);
+}
+function headlineFrom(prompt: string) {
+  let frag = prompt.replace(/["“][^"”]{1,40}["”]/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(build|create|make|design|a|an|the)\s+/i, '').replace(TYPEHEAD, '').replace(/^for\s+/i, '')
+    .replace(/^(a|an|the)\s+/i, '').replace(/^[\s,;.:-]+/, '')
+    .replace(/^(saas|software|service|solution|platform|tool|product|app|website|site|company|business|team)\s+(that|which|to)\s+/i, '')
+    .split(':')[0].trim().replace(/[,;][\s\S]*$/, '').replace(/\s+(with|and|including|plus)\b[\s\S]*$/i, '')
+    .replace(/[.;][\s\S]*$/, '').replace(/[,\s]+$/, '').trim();
+  // A brief usually states the benefit with a third-person verb ("turns calls into notes"); a headline reads better in the imperative.
+  frag = frag.replace(VERBS, w => w.replace(/s$/i, ''));
+  const h = frag.charAt(0).toUpperCase() + frag.slice(1);
+  return h.length >= 16 && h.split(' ').length >= 3 ? h.slice(0, 88) : 'Work that moves itself forward';
+}
 function siteFrom(raw: unknown, fallback: string): Site {
   const s = (raw ?? {}) as Partial<Site>;
-  const name = String(s.name || '').trim().slice(0, 60) || fallback.slice(0, 40);
+  const name = String(s.name || '').trim().slice(0, 60) || brandFrom(fallback);
+  const tagline = String(s.tagline || '').trim().slice(0, 140) || headlineFrom(fallback);
   return {
     name,
-    tagline: String(s.tagline || '').trim().slice(0, 140),
-    description: String(s.description || '').trim().slice(0, 200) || `${name} - ${fallback.slice(0, 100)}`,
+    tagline,
+    description: String(s.description || '').trim().slice(0, 200) || `${name} - ${tagline}`,
     fonts: String(s.fonts || '').trim().slice(0, 200),
   };
 }
@@ -336,7 +483,7 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   steps.push('hero');
   const home = await stage({
     model, maxTokens: 11000, label: 'hero',
-    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 110 lines and under 7000 characters, complete document, with at least three inline SVG graphics (a hero illustration/mockup, a data-viz sparkline or bars, and icons) and data-reveal attributes on section headers. main.js: ~45 lines of progressive enhancement including an IntersectionObserver that adds .is-visible to [data-reveal] and animated stat counters only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
+    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 110 lines and under 7000 characters, complete document${single ? ' (standalone landing page: navigation anchors to sections on this page, never to other .html files)' : ''}, with at least three inline SVG graphics (a hero illustration/mockup, a data-viz sparkline or bars, and icons) and data-reveal attributes on section headers. main.js: ~45 lines of progressive enhancement including an IntersectionObserver that adds .is-visible to [data-reveal] and animated stat counters only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
   }).catch(() => ({ files: [] as AppFile[], site: undefined }));
   // A page is mandatory, so if both attempts were cut off we ship a complete one written against the same stylesheet.
@@ -630,6 +777,12 @@ const MAIN_JS = `(function () {
     }, { threshold: 0.12 });
     document.querySelectorAll('.reveal, [data-reveal]').forEach(function (el) { io.observe(el); });
   }
+  document.querySelectorAll('[data-count]').forEach(function (el) {
+    var target = parseFloat(el.getAttribute('data-count') || '0'), suffix = el.getAttribute('data-suffix') || '', start = null;
+    function step(ts) { if (!start) start = ts; var p = Math.min(1, (ts - start) / 900); var v = target * (1 - Math.pow(1 - p, 3)); el.textContent = (target % 1 ? v.toFixed(1) : Math.round(v)) + suffix; if (p < 1) requestAnimationFrame(step); }
+    if ('IntersectionObserver' in window) { var io2 = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { io2.unobserve(el); requestAnimationFrame(step); } }); }, { threshold: 0.4 }); io2.observe(el); }
+    else el.textContent = target + suffix;
+  });
   document.querySelectorAll('form').forEach(function (form) {
     form.addEventListener('submit', function (e) {
       e.preventDefault();
@@ -656,7 +809,7 @@ function finalise(files: AppFile[]): AppFile[] {
 }
 
 export async function build(opts: { kind: Kind; prompt: string; model?: string; tier: string }): Promise<BuildResult> {
-  if (opts.kind === 'landing') return buildSite(opts.prompt + '\n\nThis is a SINGLE-PAGE landing page: one page only, no extra pages, no links to other pages.', opts.model, true);
+  if (opts.kind === 'landing') return buildSite(opts.prompt, opts.model, true);
   if (opts.kind === 'site') return buildSite(opts.prompt, opts.model);
   if (opts.kind === 'web') return buildWeb(opts.prompt, opts.model);
   return buildMobile(opts.prompt, opts.model);
