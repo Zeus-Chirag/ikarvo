@@ -74,8 +74,8 @@ async function readOwner(): Promise<{ id: string; email: string | null } | null>
 }
 
 /** Stored app credentials for the owner, unsealed. Cached ~30s per instance. */
-async function storedAppMap(): Promise<Record<string, string>> {
-  if (storedCache && Date.now() - storedCache.at < CACHE_MS) return storedCache.map;
+async function storedAppMap(force = false): Promise<Record<string, string>> {
+  if (!force && storedCache && Date.now() - storedCache.at < CACHE_MS) return storedCache.map;
   const map: Record<string, string> = {};
   const owner = await readOwner();
   const envEmail = envValue('APP_OWNER_EMAIL')?.trim().toLowerCase();
@@ -214,7 +214,8 @@ export type AppCredsState = {
 /** Everything the Integrations UI may know: flags and public redirect URIs, never a secret value. */
 export async function appCredsState(actor: Actor | null, origin?: string): Promise<AppCredsState> {
   const st = await ownerState(actor);
-  const stored = await storedAppMap();
+  // Always read through: a save/remove on another lambda instance must be visible immediately.
+  const stored = await storedAppMap(true);
   const storage = !!adminClient();
   const providers: AppCredsState['providers'] = [];
   for (const provider of APP_PROVIDERS) {
