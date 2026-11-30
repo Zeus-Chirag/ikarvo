@@ -27,8 +27,19 @@ const STANDARD = `DESIGN STANDARD (non-negotiable, this is what separates a prem
   One accent plus a neutral ramp. Text/background contrast must pass WCAG AA. NO generic indigo/violet hero gradient.
   Depth comes from 1px hairline borders (--line) + two layered shadows (--shadow-1, --shadow-2) and radii 10-20px.
   A single soft radial glow or grain is allowed; not five.
-- Motion. Transitions 160-240ms cubic-bezier(.2,.7,.2,1) on transform/opacity/colour. Hover moves at most 2px.
-  Wrap all motion in @media (prefers-reduced-motion: reduce). Never animate layout properties.
+- GraphICS. A page of text is not a page. Required on every build:
+  * Hero visual: an inline SVG illustration, an abstract composition, or a CSS product window showing the actual
+    interface (window chrome, sidebar, rows, chart, avatars). Never an empty grey box, never a stock-photo placeholder.
+  * At least three inline <svg> elements: one hero/illustration, one data-viz (sparkline, bars, ring or gauge) and
+    icons in the cards. Stroke currentColor, 1.5 width, aria-hidden on decoration.
+  * Depth: a soft radial or conic glow behind the hero, gradient fills on at least two elements, one glass panel
+    (backdrop-filter), layered shadows. No flat white page.
+-- Motion. Transitions 160-240ms cubic-bezier(.2,.7,.2,1) on transform/opacity/colour. Hover moves at most 2px.
+  Ship at least three real animations: @keyframes for entrance (opacity + translateY), float/drift (6-10s ease-in-out
+  infinite) and either a marquee or a shimmer; plus data-reveal="up" on section headers with an IntersectionObserver
+  in main.js adding .is-visible. Animated stat counters or a typing effect is expected. Everything must read
+  correctly with JS off and motion off: wrap animations in @media (prefers-reduced-motion: reduce). Never animate
+  layout properties.
 - Components. Sticky top nav with backdrop-filter blur + border-bottom, logo + links + one primary CTA, working
   mobile menu under 860px. Hero = eyebrow label, h1 (2 lines max on desktop), sub, two CTAs, proof row (logos/stats).
   Alternate section layouts; do not stack three centred text blocks. Feature cards use inline SVG icons
@@ -289,7 +300,7 @@ async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: Ap
 
 /* ---------------------------------------------------------------- site ---------------------------------------------------------------- */
 
-async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
+async function buildSite(prompt: string, model?: string, single = false): Promise<BuildResult> {
   const steps: string[] = ['design'];
   // Stage 1: the stylesheet IS the design. Generating it alone keeps all the attention on type, rhythm and colour.
   const css = await stage({
@@ -300,6 +311,8 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
       const css = f.find(x => x.path === 'styles.css')?.content ?? '';
       if (css.length < 5000) return `the stylesheet was only ${css.length} characters; it needs the full design system (reset, tokens, type scale, nav, hero, sections, cards, buttons, forms, footer, breakpoints)`;
       if (!/--/.test(css) || !site?.fonts) return 'the stylesheet had no design tokens or no fonts URL';
+      if ((css.match(/@keyframes/g) ?? []).length < 2) return 'the stylesheet shipped no keyframe animations';
+      if (!/gradient\(/.test(css)) return 'the stylesheet had no gradients for depth';
       return null;
     },
   }).catch(() => ({ files: [] as AppFile[], site: undefined }));
@@ -323,13 +336,15 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
   steps.push('hero');
   const home = await stage({
     model, maxTokens: 11000, label: 'hero',
-    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 110 lines and under 7000 characters, complete document. main.js: ~40 lines of progressive enhancement only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
+    system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 110 lines and under 7000 characters, complete document, with at least three inline SVG graphics (a hero illustration/mockup, a data-viz sparkline or bars, and icons) and data-reveal attributes on section headers. main.js: ~45 lines of progressive enhancement including an IntersectionObserver that adds .is-visible to [data-reveal] and animated stat counters only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
   }).catch(() => ({ files: [] as AppFile[], site: undefined }));
   // A page is mandatory, so if both attempts were cut off we ship a complete one written against the same stylesheet.
   files = merge(files, home.files.length ? home.files : [{ path: 'index.html', content: fallbackSiteHtml(site, prompt) }]);
 
-  // Stage 3: the remaining pages, sharing the real header/footer extracted from index.html.
+  // Stage 3: the remaining pages, sharing the real header/footer extracted from index.html. A landing page is
+  // deliberately one page, so this stage is skipped and the nav links to other pages are stripped later.
+  if (!single) {
   steps.push('pages');
   const index = files.find(f => f.path === 'index.html')?.content ?? '';
   const header = (index.match(/<header[\s\S]*?<\/header>/i)?.[0] ?? '').slice(0, 2600);
@@ -340,6 +355,7 @@ async function buildSite(prompt: string, model?: string): Promise<BuildResult> {
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\nReturn exactly 2 pages that fit this brief, each under 110 lines (e.g. features.html, pricing.html, about.html, contact.html).\n\nHEADER (copy verbatim, set aria-current on the active link):\n${header}\n\nFOOTER (copy verbatim):\n${footer}\n\nSTYLESHEET CLASSES:\n${files[0].content.slice(0, 9000)}`,
   }).catch(() => ({ files: [] as AppFile[] })); // Extra pages are a bonus: never lose the build over them
   files = merge(files, extra.files);
+  }
 
   // Stage 4: polish. It returns only the rules that are missing; we append them ourselves, so a long stylesheet
   // can never be truncated and the existing design can never be accidentally deleted.
@@ -640,6 +656,7 @@ function finalise(files: AppFile[]): AppFile[] {
 }
 
 export async function build(opts: { kind: Kind; prompt: string; model?: string; tier: string }): Promise<BuildResult> {
+  if (opts.kind === 'landing') return buildSite(opts.prompt + '\n\nThis is a SINGLE-PAGE landing page: one page only, no extra pages, no links to other pages.', opts.model, true);
   if (opts.kind === 'site') return buildSite(opts.prompt, opts.model);
   if (opts.kind === 'web') return buildWeb(opts.prompt, opts.model);
   return buildMobile(opts.prompt, opts.model);

@@ -857,6 +857,28 @@ html.gsap-on .reveal{animation:none}
 @media (prefers-reduced-motion:reduce){.scroll-progress{display:none}}
 /* Build: project type picker + composer controls (v12) */
 .b-types{display:inline-flex;align-self:center;gap:4px;padding:4px;background:var(--paper-2);border:1px solid var(--line-2);border-radius:999px;margin:0 auto 10px}
+/* ---- Build Studio: explicit "what are you building?" chooser ---- */
+.b-kinds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 14px;padding:0;border:0;width:100%;text-align:left}
+.b-kinds legend{padding:0;margin:0 0 8px;font-size:12.5px;letter-spacing:.02em;color:var(--mut);font-weight:600}
+.b-kind{display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0;padding:14px;background:var(--card);border:1px solid var(--line-2);border-radius:14px;cursor:pointer;text-align:left;font:inherit;color:var(--ink);transition:border-color .16s,box-shadow .16s,transform .16s,background-color .16s;position:relative}
+.b-kind:hover{border-color:var(--line);box-shadow:var(--e-2);transform:translateY(-1px)}
+.b-kind.on{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 15%,transparent)}
+.b-kind:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.b-kind:disabled{opacity:.6;cursor:not-allowed;transform:none;box-shadow:none}
+.b-kind-ic{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:10px;background:var(--paper-2);border:1px solid var(--line-2);color:var(--ink)}
+.b-kind.on .b-kind-ic{background:color-mix(in srgb,var(--acc) 14%,var(--card));border-color:color-mix(in srgb,var(--acc) 35%,var(--line-2))}
+.b-kind-tx{display:flex;flex-direction:column;gap:3px;min-width:0}
+.b-kind-tx b{font-size:14px;letter-spacing:-.01em}
+.b-kind-tx small{font-size:11.5px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.b-kind-tx>span{font-size:12.5px;line-height:1.45;color:var(--mut)}
+.b-kind-tick{position:absolute;top:12px;right:12px;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:var(--acc);color:var(--acc-ink,#fff)}
+.b-typewrap{display:flex;align-items:center;gap:10px;flex-wrap:wrap;align-self:stretch;margin:2px 0 2px}
+.b-typelabel{font-size:12.5px;color:var(--mut)}
+.b-typelabel b{color:var(--ink)}
+.b-typewrap .b-types{margin:0}
+@media (max-width:1000px){.b-kinds{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.b-kinds{grid-template-columns:1fr;gap:8px}.b-kind{flex-direction:row;align-items:center;gap:12px;padding:12px}.b-kind-tx>span{display:none}.b-kind-tx{gap:2px}.b-kind-tick{position:static;margin-left:auto}.b-typewrap{overflow-x:auto;padding-bottom:2px}}
+
 .b-types button{display:inline-flex;align-items:center;gap:7px;height:34px;min-width:40px;justify-content:center;padding:0 12px;border:0;border-radius:999px;background:transparent;color:var(--mut);font-size:13px;font-weight:600;cursor:pointer;transition:background-color .15s,color .15s,box-shadow .15s}
 .b-types button:hover{color:var(--ink)}.b-types button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px #14130f1f,0 0 0 1px var(--line-2);padding:0 14px}
 .b-types button:focus-visible,.b-ib:focus-visible,.b-send:focus-visible{outline:2px solid var(--acc);outline-offset:2px}

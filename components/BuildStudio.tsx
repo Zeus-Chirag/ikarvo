@@ -10,20 +10,25 @@ import { ACCEPT, readText } from '@/lib/client/extract';
 import { previewDoc, mobileDoc, withShim, zip, type AppFile, type Kind } from '@/lib/appfiles';
 
 /** Project types: each one changes the prompt template on the server and the preview here. */
-const TYPES: Record<Kind, { label: string; icon: string; hint: string; placeholder: string; chips: { title: string; prompt: string }[] }> = {
-  web: { label: 'Web app', icon: 'globe', hint: 'Full-stack Next.js project', placeholder: 'Build me a SaaS app for freelancers to track invoices and get paid…',
+const TYPES: Record<Kind, { label: string; icon: string; hint: string; desc: string; placeholder: string; chips: { title: string; prompt: string }[] }> = {
+  landing: { label: 'Landing page', icon: 'spark', hint: 'One page, built to convert', desc: 'A single scrolling page: hero, proof, features, pricing, FAQ, final call to action.', placeholder: 'A landing page for a SaaS that turns customer calls into searchable notes…',
+    chips: [{ title: 'SaaS launch', prompt: 'A single-page landing page for "Callsum", a tool that turns customer calls into searchable notes: hero with headline and two CTAs, logos row, three feature blocks with icons, a product visual, pricing with a monthly/annual toggle, testimonials and an FAQ with a validated waitlist form.' },
+      { title: 'Waitlist', prompt: 'A one-page waitlist landing page for a neighbourhood coworking studio opening in spring: hero with the location and opening date, photo-free CSS illustration, amenities grid, pricing preview and an email capture form with success state.' },
+      { title: 'App launch', prompt: 'A single-page landing page for a running app: hero with app store buttons, three feature sections with inline illustrations, a stat band, a testimonial carousel and a final CTA.' }] },
+  site: { label: 'Website', icon: 'laptop', hint: 'Multi-page site', desc: 'A home page plus real pages: features, pricing, about, contact, all sharing one design system.', placeholder: 'A website for a boutique architecture studio with projects, studio and contact pages…',
+    chips: [{ title: 'Business site', prompt: 'A marketing website for "Ledgerly", bookkeeping for freelancers: home with hero and features, pricing page with monthly/yearly toggle, about page and a contact page with a validated form.' },
+      { title: 'Restaurant', prompt: 'A website for a neighbourhood Italian restaurant: home, menu page with sections, about the chef, and a reservations page with a form.' },
+      { title: 'Portfolio', prompt: 'A portfolio site for a product designer: home with selected work grid, case-study page, about page and contact page. Editorial typography.' }] },
+  web: { label: 'Web app', icon: 'globe', hint: 'Full-stack Next.js project', desc: 'Signed-in product screens, data tables, filters, forms and API routes behind them.', placeholder: 'A SaaS app for freelancers to track invoices and get paid…',
     chips: [{ title: 'SaaS dashboard', prompt: 'A SaaS dashboard for a small coffee-bean store: sign-in screen, KPI cards, revenue chart, sortable orders table with a date filter, and an /api/orders route backed by a JSON store.' },
       { title: 'Team task board', prompt: 'A kanban task board for small teams: boards, drag-free move buttons between columns, assignees, due dates, and API routes to create and update tasks.' },
       { title: 'Booking system', prompt: 'A booking app for a one-person yoga studio: weekly schedule, class detail drawer, booking form with validation, an admin list of bookings and API routes for both.' }] },
-  mobile: { label: 'Mobile app', icon: 'phone', hint: 'Expo / React Native app', placeholder: 'Build me a mobile app that helps runners plan their weekly training…',
+  mobile: { label: 'Mobile app', icon: 'phone', hint: 'Expo / React Native app', desc: 'Phone-first screens with a tab bar, lists, sheets and touch-sized controls.', placeholder: 'A mobile app that helps runners plan their weekly training…',
     chips: [{ title: 'Habit tracker', prompt: 'A habit tracker mobile app: today list with tap-to-complete habits, streak counters, a weekly progress screen and an add-habit form, with a bottom tab bar.' },
       { title: 'Expense splitter', prompt: 'A mobile app to split trip expenses with friends: trips list, add expense sheet, balances screen showing who owes whom.' },
       { title: 'Recipe finder', prompt: 'A recipe app: searchable recipe list with categories, recipe detail with ingredients checklist and step-by-step cooking mode, and favourites tab.' }] },
-  site: { label: 'Website', icon: 'laptop', hint: 'Static multi-page site', placeholder: 'Build me a marketing website for a boutique architecture studio…',
-    chips: [{ title: 'Product launch site', prompt: 'A marketing site for "Ledgerly", bookkeeping for freelancers: home with hero and features, pricing page with monthly/yearly toggle, about page and a contact page with a validated form.' },
-      { title: 'Restaurant', prompt: 'A website for a neighbourhood Italian restaurant: home, menu page with sections, about the chef, and a reservations page with a form.' },
-      { title: 'Portfolio', prompt: 'A portfolio site for a product designer: home with selected work grid, case-study page, about page and contact page. Editorial typography.' }] },
 };
+
 const kindOf = (x: { kind?: Kind; files?: AppFile[] }): Kind => x.kind ?? 'site';
 const previewFor = (k: Kind, files: AppFile[]) => k === 'mobile' ? mobileDoc(files) : k === 'web' ? previewDoc(files, files.some(f => f.path === 'preview.html') ? 'preview.html' : 'index.html') : previewDoc(files);
 type Speech = { lang: string; interimResults: boolean; continuous: boolean; start(): void; stop(): void; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onend: (() => void) | null; onerror: ((e?: { error?: string }) => void) | null };
@@ -46,11 +51,11 @@ export default function BuildStudio() {
   const { store, toast, status, pendingProject, clearPending, handoff, take, act, openProject } = useWs();
   const [from, setFrom] = useState(''); const auto = useRef(false);
   const [id, setId] = useState<string | undefined>(); const [title, setTitle] = useState('');
-  const [p, setP] = useState<Project>({ prompt: '', html: '' }); const [draft, setDraft] = useState('');
+  const [p, setP] = useState<Project>({ prompt: '', html: '' }); const [draft, setDraft] = useState(''); const [sent, setSent] = useState('');
   const [tab, setTab] = useState<'preview' | 'code'>('preview'); const [device, setDevice] = useState<'desktop' | 'tablet' | 'phone'>('desktop');
   const [pane, setPane] = useState<'chat' | 'preview'>('chat');
   const [busy, setBusy] = useState(''); const [phase, setPhase] = useState(0); const [error, setError] = useState<unknown>(null); const [attempted, setAttempted] = useState(false);
-  const [repo, setRepo] = useState(''); const [kind, setKind] = useState<Kind>('web'); const [webOn, setWebOn] = useState(false); const [tier, setTierS] = useState<Tier>('pro'); const [tierOpen, setTierOpen] = useState(false); const tierRef = useRef<HTMLSpanElement>(null); const [opts, setOpts] = useState(false); const [listening, setListening] = useState(false); const [canTalk, setCanTalk] = useState(false); const rec = useRef<Speech | null>(null); const optRef = useRef<HTMLSpanElement>(null); const [page, setPage] = useState('index.html'); const [file, setFile] = useState('index.html');
+  const [repo, setRepo] = useState(''); const [kind, setKind] = useState<Kind>('landing'); const [webOn, setWebOn] = useState(false); const [tier, setTierS] = useState<Tier>('pro'); const [tierOpen, setTierOpen] = useState(false); const tierRef = useRef<HTMLSpanElement>(null); const [opts, setOpts] = useState(false); const [listening, setListening] = useState(false); const [canTalk, setCanTalk] = useState(false); const rec = useRef<Speech | null>(null); const optRef = useRef<HTMLSpanElement>(null); const [page, setPage] = useState('index.html'); const [file, setFile] = useState('index.html');
   const [ship, setShip] = useState(false); const [viewing, setViewing] = useState<number | null>(null); const [nonce, setNonce] = useState(0);
   const [recent, setRecent] = useState<Doc<Project>[]>([]);
   const log = useRef<HTMLDivElement>(null);
@@ -58,8 +63,8 @@ export default function BuildStudio() {
   const versions = p.versions ?? []; const live = viewing != null ? versions[viewing] : null;
   const html = live ? live.html : p.html; const files = live ? live.files : p.files;
   const liveKind: Kind = live ? kindOf(live) : kindOf(p);
-  const pages = files && liveKind === 'site' ? files.filter(f => f.path.endsWith('.html')).map(f => f.path) : [];
-  const srcDoc = files ? (liveKind === 'site' ? previewDoc(files, page) : html) : withShim(html); const shown = files?.find(f => f.path === file) ?? files?.[0];
+  const pages = files && (liveKind === 'site' || liveKind === 'landing') ? files.filter(f => f.path.endsWith('.html')).map(f => f.path) : [];
+  const srcDoc = files ? (liveKind === 'site' || liveKind === 'landing' ? previewDoc(files, page) : html) : withShim(html); const shown = files?.find(f => f.path === file) ?? files?.[0];
   const code = files ? shown?.content ?? '' : html; const started = !!p.html || busy === 'generate' || attempted;
 
   useEffect(() => { const on = (e: MessageEvent) => { const d = e.data as { ikarvoPage?: string }; if (d?.ikarvoPage && files?.some(f => f.path === d.ikarvoPage)) setPage(d.ikarvoPage); }; window.addEventListener('message', on); return () => window.removeEventListener('message', on); }, [files]);
@@ -82,13 +87,13 @@ export default function BuildStudio() {
   useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight, behavior: 'smooth' }); }, [versions.length, busy]);
 
   function load(d: Doc<Project>) { const v = d.data.versions ?? (d.data.html ? [{ at: d.updated_at, prompt: d.data.prompt, html: d.data.html, files: d.data.files, model: d.data.model, kind: d.data.kind }] : []);
-    setId(d.id); setTitle(d.title); setP({ ...d.data, versions: v }); setRepo(d.data.repo ?? ''); setKind(d.data.files ? kindOf(d.data) : 'web'); setPage('index.html'); setFile('index.html'); setViewing(null); setDraft(''); setError(null); }
+    setId(d.id); setTitle(d.title); setP({ ...d.data, versions: v }); setRepo(d.data.repo ?? ''); setKind(d.data.files ? kindOf(d.data) : 'landing'); setPage('index.html'); setFile('index.html'); setViewing(null); setDraft(''); setError(null); }
   async function persist(next: Project, t = title || nameFrom(next.prompt)) {
     try { const d = await store.save('projects', { id, title: t, data: next }); setId(d.id); setTitle(d.title); } catch (e) { setError(e); }
   }
   async function generate() {
     const ask = draft.trim(); if (ask.length < 4) return;
-    setBusy('generate'); setError(null); setViewing(null); setAttempted(true);
+    setBusy('generate'); setError(null); setViewing(null); setAttempted(true); setSent(ask); setDraft('');
     try {
       let out: Pick<Project, 'html' | 'files' | 'model' | 'kind'>;
       { const same = !!p.files && kindOf(p) === kind;
@@ -97,7 +102,7 @@ export default function BuildStudio() {
       const v: Version = { at: new Date().toISOString(), prompt: ask, ...out };
       const next: Project = { ...p, ...out, prompt: p.prompt || ask, versions: [...versions, v].slice(-MAX_VERSIONS) };
       setP(next); setDraft(''); setTab('preview'); setPane('preview'); await persist(next, title || nameFrom(next.prompt)); toast(`Version ${next.versions!.length} built with ${out.model}`);
-    } catch (e) { setError(e); setPane('chat'); } finally { setBusy(''); }
+    } catch (e) { setError(e); setPane('chat'); setDraft(ask); } finally { setBusy(''); setSent(''); }
   }
   async function restore(i: number) { const v = versions[i]; const next: Project = { ...p, html: v.html, files: v.files, model: v.model, versions: [...versions, { ...v, at: new Date().toISOString(), prompt: `Restored version ${i + 1}` }].slice(-MAX_VERSIONS) };
     setP(next); setViewing(null); setKind(v.files ? kindOf(v) : kind); await persist(next); toast(`Restored version ${i + 1}`); }
@@ -128,7 +133,18 @@ export default function BuildStudio() {
   async function attach(f?: File) { if (!f) return;
     try { const t = await readText(f); setDraft(d => `${d}${d ? '\n\n' : ''}Context from ${f.name}:\n${t}`.slice(0, 6000)); toast(`${f.name} attached`); } catch (e) { toast(e instanceof Error ? e.message : String(e), 'err'); } }
   const T = TYPES[kind];
-  const typePicker = <div className="b-types" role="radiogroup" aria-label="Project type">{(Object.keys(TYPES) as Kind[]).map(k => <button key={k} role="radio" aria-checked={kind === k} aria-label={TYPES[k].label} title={`${TYPES[k].label}: ${TYPES[k].hint}`} className={kind === k ? 'on' : ''} disabled={!!busy} onClick={() => setKind(k)}><Icon name={TYPES[k].icon} size={15} />{kind === k && <span>{TYPES[k].label}</span>}</button>)}</div>;
+  const KINDS_UI = Object.keys(TYPES) as Kind[];
+  const typePicker = <div className="b-typewrap">
+    <span className="b-typelabel">Building as <b>{T.label}</b></span>
+    <div className="b-types" role="radiogroup" aria-label="Project type">{KINDS_UI.map(k => <button key={k} role="radio" aria-checked={kind === k} className={kind === k ? 'on' : ''} disabled={!!busy} onClick={() => setKind(k)}><Icon name={TYPES[k].icon} size={15} /><span>{TYPES[k].label}</span></button>)}</div>
+  </div>;
+  const kindCards = <fieldset className="b-kinds"><legend className="label">What are you building?</legend>
+    {KINDS_UI.map(k => { const x = TYPES[k]; return <button key={k} type="button" role="radio" aria-checked={kind === k} className={`b-kind ${kind === k ? 'on' : ''}`} disabled={!!busy} onClick={() => setKind(k)}>
+      <span className="b-kind-ic"><Icon name={x.icon} size={18} /></span>
+      <span className="b-kind-tx"><b>{x.label}</b><small>{x.hint}</small><span>{x.desc}</span></span>
+      <span className="b-kind-tick" aria-hidden>{kind === k && <Icon name="check" size={13} />}</span>
+    </button>; })}
+  </fieldset>;
 
   const composer = (big?: boolean) => <div className={`b-composer ${big ? 'big' : ''}`}>
     <label className="sr-only" htmlFor={big ? 'b-prompt-home' : 'b-prompt'}>{p.html ? 'What should change?' : `Describe the ${T.label.toLowerCase()} to build`}</label>
@@ -153,7 +169,7 @@ export default function BuildStudio() {
       <h1>What will you build today?</h1>
       <p className="muted">Describe it in plain words. Ikarvo writes a working app you can refine by chat, preview on any device, push to GitHub and deploy to Vercel.</p>
       {from && <div className="nextbar"><span>From {from}</span><p className="small muted">The brief is prefilled. Review it, then build.</p></div>}
-      {typePicker}
+      {kindCards}
       {composer(true)}
       <ErrorNote error={error} onClose={() => setError(null)} />
       {!status.ai.ok && <p className="small muted">AI app generation is coming soon. Meanwhile, <button className="link" onClick={useStarter}>open a ready-made starter</button> to try live preview and export.</p>}
@@ -202,7 +218,7 @@ export default function BuildStudio() {
               <div className="row">{i === versions.length - 1 && viewing == null ? <span className="chip good">Current</span>
                 : <><button className="btn ghost sm" onClick={() => { setViewing(viewing === i ? null : i); setPane('preview'); }}>{viewing === i ? 'Back to current' : 'Preview'}</button><button className="btn ghost sm" onClick={() => restore(i)}>Restore</button></>}</div>
             </div></div>)}
-          {busy === 'generate' && <div className="b-turn"><div className="b-msg me"><p>{draft}</p></div>
+          {busy === 'generate' && <div className="b-turn"><div className="b-msg me"><p>{sent}</p></div>
             <div className="b-msg ai working" role="status"><ul className="b-phases">{PHASES.map((ph, i) => <li key={ph} className={i < phase ? 'done' : i === phase ? 'now' : ''}>{i < phase ? <Icon name="check" size={13} /> : i === phase ? <span className="spin" /> : <i />}{ph}</li>)}</ul><span className="small muted">{TIER_INFO[tier].label} · {tier === 'fast' ? 'usually 15–40 seconds' : tier === 'pro' ? 'usually 40–90 seconds' : 'usually 1–3 minutes'}</span></div></div>}
           {from && <div className="nextbar"><span>From {from}</span><p className="small muted">Push or deploy from the Deploy menu to ship the fix.</p></div>}
         </div>

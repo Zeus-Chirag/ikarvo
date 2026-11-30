@@ -49,6 +49,14 @@ Rules:
 - Use StyleSheet.create, SafeAreaView, ScrollView/FlatList, Pressable and TextInput. Design for a 390x844 phone screen with touch-sized targets and a bottom tab bar when there are several screens.
 ${COMMON}
 - At most 8 files.`,
+  landing: `You are a senior web designer and front-end engineer. Produce ONE single-page marketing landing page for the user's request.
+${JSON_OUT}
+Rules:
+- Required exactly: index.html, styles.css and main.js. One page only - the nav anchors to sections on the same page, never to other files.
+- Long-form landing structure that converts: hero with headline, sub and two CTAs, social proof, 3-4 feature blocks, how it works, testimonial, pricing or offer, FAQ, final CTA and footer. SEO <title> and meta description.
+- No build step, no npm packages, no CDNs except a Google Fonts <link>. Forms validate client-side only.
+${COMMON}
+- At most 6 files.`,
   site: `You are a senior web designer and front-end engineer. Produce a static multi-page marketing website for the user's request.
 ${JSON_OUT}
 Rules:
