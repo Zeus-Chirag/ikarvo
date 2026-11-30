@@ -454,8 +454,8 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   const notes: string[] = [];
   // Stage 1: the stylesheet IS the design. Generating it alone keeps all the attention on type, rhythm and colour.
   const css = await stage({
-    model, maxTokens: 7000, label: 'design',
-    system: `You are a senior product designer writing the core stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the CORE stylesheet ONLY - reset, :root tokens, fluid type scale, layout shell, nav, hero, section headers, buttons, cards base, footer. 100-140 lines and under 9000 characters. It MUST be complete (close the last rule, never truncate) - a second pass adds pricing, FAQ, forms and utilities.`,
+    model, maxTokens: 8000, label: 'design',
+    system: `You are a senior product designer writing the core stylesheet for a marketing website.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}\nWrite the CORE stylesheet ONLY - reset, :root tokens, fluid type scale, layout shell, nav, hero, section headers, buttons, cards base, footer. 80-110 lines and under 7000 characters. It MUST be complete (close the last rule, never truncate) - a second pass adds feature cards, pricing, FAQ, forms and utilities.`,
     user: `Brand/site brief: ${prompt}\nChoose the font pairing that fits the brand and include its Google Fonts URL in the "site" object ("fonts").`,
     check: (f, site) => {
       const css = f.find(x => x.path === 'styles.css')?.content ?? '';
@@ -473,8 +473,8 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   const firstCss = files.find(f => f.path === 'styles.css')?.content ?? '';
   if (firstCss.length < 16000) {
     const extra = await stage({
-      label: 'design2', model, maxTokens: 7000,
-      system: `You are a senior product designer completing a marketing stylesheet. Return ONLY additional CSS rules for the components below - no reset, no <html> or <body> rules, no @import, 100-140 lines and under 10000 characters, complete and under budget. Use the same token and class names as the existing file where they exist.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
+      label: 'design2', model, maxTokens: 8000,
+      system: `You are a senior product designer completing a marketing stylesheet. Return ONLY additional CSS rules for the components below - no reset, no <html> or <body> rules, no @import, 90-120 lines and under 8000 characters, complete and under budget. Use the same token and class names as the existing file where they exist.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
       user: `Brand/site brief: ${prompt}\n\nEXISTING stylesheet (extend it, do not repeat it):\n${firstCss.slice(0, 7000)}\n\nWrite only the CSS this site still needs: feature grid cards, pricing table, testimonial, FAQ, contact/CTA form, footer columns, utilities and three breakpoints. Skip anything already defined.`,
       check: f => ((f.find(x => x.path === 'styles.css')?.content?.length ?? 0) < 2200 ? 'the stylesheet additions were too short' : null),
     }).catch((e: Error) => { notes.push('design2: ' + e.message.slice(0, 220)); return null; });
@@ -514,8 +514,8 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
   const issues = audit(kindOf(files), files);
   const cssSoFar = files.find(f => f.path === 'styles.css')?.content ?? '';
   const polished = await stage({
-    model, maxTokens: 4000, label: 'polish',
-    system: `You are a senior design engineer polishing a finished stylesheet. Return ONLY ADDITIONAL CSS rules to append - no @import, no reset, no rules that already exist, at most 60 lines, under 6000 characters.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
+    model, maxTokens: 5000, label: 'polish',
+    system: `You are a senior design engineer polishing a finished stylesheet. Return ONLY ADDITIONAL CSS rules to append - no @import, no reset, no rules that already exist, at most 40 lines, under 4000 characters.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
     user: `Site: ${site.name}\nBrief: ${prompt}\nMissing or weak: ${issues.length ? issues.join('; ') : 'hover/focus polish, depth, responsive gaps'}\n\nEXISTING styles.css (do not repeat any of it):\n${cssSoFar.slice(0, 12000)}`,
   }).catch((e: Error) => { notes.push('polish: ' + e.message.slice(0, 220)); return null; });
   const additions = polished?.files.find(f => f.path === 'styles.css')?.content ?? '';
