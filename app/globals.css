@@ -979,3 +979,24 @@ html.paused .landing *,.landing .paused,.landing .paused *,.landing .paused *:be
   .b-url>span,.b-url select{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .b-stage{min-width:0;overflow:hidden}
 }
+
+/* ---- landing: real output from the builder ---- */
+.showcase{max-width:1240px;margin:0 auto;padding:72px 0;border-bottom:1px solid #ffffff1c}
+.show-head{display:flex;justify-content:space-between;align-items:flex-end;gap:36px;margin-bottom:26px}
+.show-head h2{font-size:clamp(30px,3.4vw,48px);margin:8px 0 0}
+.show-head p{color:#d4cdbd;max-width:430px;font-size:15.5px;line-height:1.6}
+.show-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:20px}
+.show-side{display:flex;flex-direction:column;gap:20px;min-width:0}
+.show-card{margin:0;display:flex;flex-direction:column;gap:11px;min-width:0}
+.show-frame{background:#1f1d18;border:1px solid #ffffff1a;border-radius:14px;overflow:hidden;box-shadow:0 26px 60px -34px #000;position:relative}
+.sf-bar{display:flex;align-items:center;gap:5px;padding:9px 12px;border-bottom:1px solid #ffffff14;background:#191712}
+.sf-bar i{width:7px;height:7px;border-radius:50%;background:#ffffff2e;display:block}
+.sf-bar em{font-family:var(--font-mono);font-style:normal;font-size:10.5px;color:#9f988a;margin-left:6px;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.show-frame img{display:block;width:100%;height:auto}
+.phone-card{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:16px}
+.phone-card .show-frame{width:172px;border-radius:20px;box-shadow:0 22px 50px -26px #000}
+.phone-card figcaption{display:flex;flex-direction:column;gap:3px}
+.show-card figcaption{display:flex;flex-direction:column;gap:2px;font-size:14px;color:#d4cdbd}
+.show-card figcaption b{color:#f3eee2;font-weight:600;font-size:14.5px}
+.show-card figcaption span{color:#9f988a;font-size:12.5px;line-height:1.5}
+@media(max-width:900px){.show-grid{grid-template-columns:1fr}.show-head{flex-direction:column;align-items:flex-start;gap:14px}.showcase{padding:56px 0}.phone-card{grid-template-columns:minmax(0,1fr)}.phone-card .show-frame{width:100%;max-width:260px;border-radius:14px}}
