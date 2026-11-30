@@ -427,13 +427,14 @@ async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: Ap
     prevFinish = finish; prevLen = content.length; complaint = '';
     try {
       const parsed = parseJson<{ site?: Partial<Site>; files: AppFile[] }>(content);
-      const files = filesFrom(parsed.files);
+      const files = parsed.files ? filesFrom(parsed.files) : [];
+      if (!files.length && !parsed.site) throw new Error('The AI returned no files.');
       const issue = opts.check?.(files, parsed.site) ?? null;
       if (issue) { complaint = issue; last = new Error(issue); continue; }
       return { site: parsed.site, files };
     } catch (e) {
       // Some single-file stages (preview, screens) answer in raw source instead of the JSON envelope. Take it.
-      if (opts.rawPath && /^\s*</.test(content)) {
+      if (opts.rawPath && (opts.rawCheck || /^\s*</.test(content))) {
         const raw = content.replace(/^```[a-z]*\n?/i, '').replace(/```\s*$/, '').trim();
         try {
           const files = [{ path: opts.rawPath, content: raw }];
