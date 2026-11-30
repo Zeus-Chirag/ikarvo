@@ -46,5 +46,5 @@ export async function POST(req: Request) {
     });
   }
   if (!r.ok) { await refund(actor, 'marketing'); return fail(r.status, r.message); }
-  return NextResponse.json({ result: r.value, model: r.model, kind, days, ...(r.notes.length ? { notes: r.notes } : {}) });
+  return NextResponse.json({ result: r.value, model: r.model, kind, days, ...(r.notes.length ? { notes: r.notes } : {}), ...(r.degraded ? { degraded: true } : {}) });
 }

@@ -455,6 +455,8 @@ export type GenerateValidatedOpts<T> = {
   maxTokens: number;
   /** Total model attempts. Default 2 (one generation + one repair). */
   attempts?: number;
+  /** Base sampling temperature (default 0.6; retries cap at 0.3). */
+  temperature?: number;
   /** Provider call. Throws on provider errors (anything with a numeric `status` is surfaced as-is). */
   generate: (a: GenerateArgs) => Promise<GenerateOutput>;
   /** JSON parser; throws when the text is not JSON. */
@@ -463,7 +465,7 @@ export type GenerateValidatedOpts<T> = {
 };
 
 export type GenerateValidatedResult<T> =
-  | { ok: true; value: T; notes: string[]; model: string }
+  | { ok: true; value: T; notes: string[]; model: string; degraded?: boolean }
   | { ok: false; status: number; message: string };
 
 const errStatus = (e: unknown): number => {
@@ -485,7 +487,7 @@ export async function generateValidated<T>(o: GenerateValidatedOpts<T>): Promise
     const maxTokens = attempt === 0 ? o.maxTokens : Math.max(1200, Math.round(o.maxTokens * 0.6));
     let out: GenerateOutput;
     try {
-      out = await o.generate({ system: o.system, user, maxTokens, temperature: attempt ? 0.3 : 0.6 });
+      out = await o.generate({ system: o.system, user, maxTokens, temperature: attempt ? Math.min(o.temperature ?? 0.6, 0.3) : (o.temperature ?? 0.6) });
     } catch (e) {
       const status = errStatus(e);
       if (status) return { ok: false, status, message: errMessage(e) };
@@ -594,11 +596,52 @@ const bestDescription = (current: string, incoming: string): string => {
   return b.length > a.length ? b : a;
 };
 
+/** Merge the best fields across every partial pass: usable tagline, longest description, unioned lists. */
+const mergeListings = (passes: Listing[]): Listing => {
+  const all = passes.filter(Boolean);
+  const longest = (pick: (l: Listing) => string, floor = 0, cap = Number.MAX_SAFE_INTEGER): string => {
+    const vals = all.map(pick).map(v => v.trim());
+    const inRange = vals.filter(v => v.length >= floor && v.length <= cap).sort((a, b) => b.length - a.length);
+    return inRange[0] ?? vals.filter(Boolean).sort((a, b) => b.length - a.length)[0] ?? '';
+  };
+  const union = (pick: (l: Listing) => string[], cap: number): string[] => {
+    const seen = new Set<string>(); const out: string[] = [];
+    for (const p of all) for (const x of pick(p)) { const k = keyOf(x); if (!k || seen.has(k)) continue; seen.add(k); out.push(x); if (out.length >= cap) return out; }
+    return out;
+  };
+  const faq: Listing['faq'] = [];
+  for (const p of all) for (const f of p.faq) { if (faq.length >= 5) break; if (!faq.some(x => keyOf(x.q) === keyOf(f.q))) faq.push(f); }
+  return {
+    name: all.map(p => p.name).find(n => n.length >= 2) ?? '',
+    tagline: longest(p => p.tagline, LISTING_MIN.tagline, LISTING_LIMITS.tagline) || longest(p => p.tagline),
+    description: longest(p => p.description, LISTING_DESCRIPTION_FLOOR) || longest(p => p.description),
+    firstComment: longest(p => p.firstComment, LISTING_MIN.firstComment) || longest(p => p.firstComment),
+    topics: union(p => p.topics, 4),
+    features: union(p => p.features, 5),
+    faq,
+  };
+};
+
+/** Human-readable list of the fields that are thinner than the full contract, e.g. "features 1/3, FAQ 2/3". */
+const thinFields = (l: Listing): string[] => [
+  l.features.length < LISTING_MIN.features ? `features ${l.features.length}/${LISTING_MIN.features}` : '',
+  l.faq.length < LISTING_MIN.faq ? `FAQ ${l.faq.length}/${LISTING_MIN.faq}` : '',
+  l.topics.length < LISTING_MIN.topics ? `topics ${l.topics.length}/${LISTING_MIN.topics}` : '',
+  l.firstComment.length < LISTING_MIN.firstComment ? `firstComment ${l.firstComment.length}/${LISTING_MIN.firstComment} chars` : '',
+  l.description.length < LISTING_MIN.description ? `description ${l.description.length}/${LISTING_MIN.description} chars` : '',
+  l.tagline.length < LISTING_MIN.tagline ? `tagline ${l.tagline.length}/${LISTING_MIN.tagline} chars` : '',
+].filter(Boolean);
+
+const LISTING_CONTRACT = 'name (2+ chars); tagline 8-60 chars; description 120-260 chars; firstComment (the maker comment) 20+ chars; topics 2-4 strings; features exactly 3-5 strings; faq exactly 3-5 objects {"q":string,"a":string}';
+
 /**
- * Store listing with one bounded top-up. A short first answer is not thrown away: one small follow-up call
- * names every still-missing field with its exact requirement (tagline 8-60, description 120-260, >=3 FAQ,
- * >=2 topics, >=3 features, maker comment), the answers are merged (the best/longest description wins), and
- * only then is the listing validated strictly. Provider errors pass through; a persistent shortfall is the 422.
+ * Store listing with a bounded convergence ladder instead of a dead end:
+ *  1. first answer (partial) — kept even when short;
+ *  2. one targeted top-up naming every still-missing field with its exact requirement;
+ *  3. if strict gaps remain, ONE full rewrite with the whole contract at a lower temperature and a bigger budget;
+ * then the best fields from every pass are merged. A complete listing is returned strictly; a usable-but-thin
+ * listing is returned best-effort with `degraded:true` and a "some details are thin" note; the honest 422 is
+ * reserved for nothing usable at all (no name or no usable tagline), and the route refunds that case.
  */
 export async function generateListingDoc(o: GenerateDeps & { system: string; user: string; maxTokens: number }): Promise<GenerateValidatedResult<Listing>> {
   const first = await generateValidated<Listing>({
@@ -607,7 +650,9 @@ export async function generateListingDoc(o: GenerateDeps & { system: string; use
   });
   if (!first.ok) return first;
   const notes = [...first.notes];
+  const passes: Listing[] = [first.value];
   let l = first.value;
+
   const gap = (): ListingGap => ({
     tagline: l.tagline.length < LISTING_MIN.tagline,
     description: l.description.length < LISTING_MIN.description,
@@ -616,12 +661,15 @@ export async function generateListingDoc(o: GenerateDeps & { system: string; use
     features: Math.max(0, LISTING_MIN.features - l.features.length),
     firstComment: l.firstComment.length < LISTING_MIN.firstComment,
   });
-  const m = gap();
-  const missingFields = [
+  const missingFields = (m: ListingGap): string[] => [
     m.tagline ? 'tagline' : '', m.description ? 'description' : '', m.faq ? 'faq' : '',
     m.topics ? 'topics' : '', m.features ? 'features' : '', m.firstComment ? 'firstComment' : '',
   ].filter(Boolean);
-  if (missingFields.length) {
+
+  /* 2 — one targeted top-up for whatever the first answer is missing. */
+  const m = gap();
+  const missing = missingFields(m);
+  if (missing.length) {
     const ask = [
       m.tagline ? 'one tagline of 8-60 characters under "tagline"' : '',
       m.description ? `one description of 120-260 characters under "description" (currently ${l.description ? `${l.description.length} characters, too short` : 'missing'})` : '',
@@ -633,37 +681,66 @@ export async function generateListingDoc(o: GenerateDeps & { system: string; use
     const top = await generateValidated<ListingTopUpShape>({
       what: 'listing detail top-up', maxTokens: Math.min(1400, Math.max(800, Math.round(o.maxTokens * 0.75))), attempts: 2,
       system: `${o.system}\n\nThis is a TOP-UP request for an existing listing. Return ONLY the missing fields, under these exact JSON keys: tagline, description, faq, topics, features, firstComment. Do not repeat existing content and do not rename the fields.`,
-      user: `${o.user}\n\nAn earlier answer produced a listing with: name "${l.name}", ${l.tagline ? `tagline (${l.tagline.length} chars)` : 'no tagline'}, ${l.description ? `description (${l.description.length} chars${l.description.length < LISTING_MIN.description ? ', too short' : ''})` : 'no description'}, ${l.topics.length} topic(s), ${l.features.length} feature bullet(s), ${l.faq.length} FAQ pair(s) and ${l.firstComment.length >= LISTING_MIN.firstComment ? 'a usable' : 'no usable'} firstComment.\nWrite only these missing fields: ${missingFields.join(', ')}.\nRequirements: ${ask}.\nReturn ONLY JSON shaped exactly like {"tagline":string,"description":string,"faq":[{"q":string,"a":string}],"topics":[string],"features":[string],"firstComment":string}.`,
+      user: `${o.user}\n\nAn earlier answer produced a listing with: name "${l.name}", ${l.tagline ? `tagline (${l.tagline.length} chars)` : 'no tagline'}, ${l.description ? `description (${l.description.length} chars${l.description.length < LISTING_MIN.description ? ', too short' : ''})` : 'no description'}, ${l.topics.length} topic(s), ${l.features.length} feature bullet(s), ${l.faq.length} FAQ pair(s) and ${l.firstComment.length >= LISTING_MIN.firstComment ? 'a usable' : 'no usable'} firstComment.\nWrite only these missing fields: ${missing.join(', ')}.\nRequirements: ${ask}.\nReturn ONLY JSON shaped exactly like {"tagline":string,"description":string,"faq":[{"q":string,"a":string}],"topics":[string],"features":[string],"firstComment":string}.`,
       generate: o.generate, parse: o.parse, norm: normListingTopUp(m),
     });
     if (top.ok && (top.value.tagline || top.value.description || top.value.faq.length || top.value.topics.length || top.value.features.length || top.value.firstComment)) {
-      const uniqText = (base: string[], extra: string[], cap: number) => {
-        const seen = new Set(base.map(keyOf));
-        const out = [...base];
-        for (const x of extra) { const k = keyOf(x); if (!k || seen.has(k)) continue; seen.add(k); out.push(x); }
-        return out.slice(0, cap);
-      };
-      l = {
-        ...l,
+      l = mergeListings([l, {
+        name: l.name,
         tagline: l.tagline.length >= LISTING_MIN.tagline ? l.tagline : (top.value.tagline || l.tagline),
         description: bestDescription(l.description, top.value.description),
-        topics: uniqText(l.topics, top.value.topics, 5),
-        features: uniqText(l.features, top.value.features, 10),
-        faq: l.faq.concat(top.value.faq.filter(f => !l.faq.some(x => keyOf(x.q) === keyOf(f.q)))).slice(0, 8),
         firstComment: l.firstComment.length >= LISTING_MIN.firstComment ? l.firstComment : (top.value.firstComment || l.firstComment),
-      };
-      notes.push(`Added the missing listing details (${missingFields.join(', ')}) in a targeted top-up.`);
+        topics: l.topics.concat(top.value.topics.filter(t => !l.topics.some(x => keyOf(x) === keyOf(t)))).slice(0, 4),
+        features: l.features.concat(top.value.features.filter(t => !l.features.some(x => keyOf(x) === keyOf(t)))).slice(0, 5),
+        faq: l.faq.concat(top.value.faq.filter(f => !l.faq.some(x => keyOf(x.q) === keyOf(f.q)))).slice(0, 5),
+      }]);
+      passes.push(l);
+      notes.push(`Added the missing listing details (${missing.join(', ')}) in a targeted top-up.`);
       notes.push(...top.notes);
     } else if (!top.ok && (top.status === 429 || top.status >= 500)) {
-      return top;
+      // A provider error during the top-up must not discard a usable listing.
+      if (!(l.name.length >= 2 && l.tagline.length >= LISTING_MIN.tagline)) return top;
+      notes.push('The targeted top-up request failed (provider error); showing what the AI could produce.');
     } else {
       notes.push('The targeted top-up for the missing listing details did not come back complete.');
     }
   }
+
+  /* 3 — still incomplete: one full rewrite with the whole contract, lower temperature, bigger budget. */
+  const afterTopUp = normListing(l);
+  if (!afterTopUp.ok) {
+    const rewrite = await generateValidated<Listing>({
+      what: 'launch listing rewrite', attempts: 2, temperature: 0.2,
+      maxTokens: Math.min(3200, Math.max(1800, Math.round(o.maxTokens * 1.6))),
+      system: `${o.system}\n\nThis is a FULL REWRITE of a launch listing that was missing required fields. Return ONLY one complete JSON object with every field filled; do not omit or rename fields.`,
+      user: `${o.user}\n\nA previous attempt was rejected for: ${afterTopUp.issues.join(' ')}\nWrite a COMPLETE launch listing from scratch. Hard requirements: ${LISTING_CONTRACT}.\nReturn ONLY JSON shaped exactly like {"name":string,"tagline":string,"description":string,"firstComment":string,"topics":[string],"features":[string],"faq":[{"q":string,"a":string}]}.`,
+      generate: o.generate, parse: o.parse, norm: raw => normListing(raw, { partial: true }),
+    });
+    if (rewrite.ok) {
+      passes.push(rewrite.value);
+      notes.push('A complete rewrite added the missing details.');
+      l = mergeListings(passes);
+    } else if (rewrite.status === 429 || rewrite.status >= 500) {
+      if (!(l.name.length >= 2 && l.tagline.length >= LISTING_MIN.tagline)) return rewrite;
+      notes.push('The complete rewrite request failed (provider error); showing what the AI could produce.');
+    } else {
+      notes.push('The complete rewrite still fell short; showing what the AI could produce.');
+    }
+  }
+
   const final = normListing(l);
   if (final.ok) return { ok: true, value: final.value, notes: [...notes, ...final.notes], model: first.model };
+
+  /* Usable but thin: better a real launch page with 1 feature than a 422 that loses everything. */
+  if (l.name.length >= 2 && l.tagline.length >= LISTING_MIN.tagline) {
+    const thin = thinFields(l).join(', ');
+    return {
+      ok: true, degraded: true, value: final.value, model: first.model,
+      notes: [...notes, ...final.notes, `Filled what the AI could produce; some details are thin (${thin})`],
+    };
+  }
   return {
     ok: false, status: 422,
-    message: `The AI could not produce a complete launch listing: ${final.issues.join(' ')} It already tried one targeted top-up for the missing details and still fell short. Nothing was charged. Try again; if it keeps happening, describe the product in one specific sentence.`,
+    message: `The AI could not produce a usable launch listing (${l.name.length >= 2 ? 'no usable tagline' : 'no product name'}). Nothing was charged. Try again; if it keeps happening, describe the product in one specific sentence.`,
   };
 }

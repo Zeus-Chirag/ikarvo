@@ -449,6 +449,7 @@ async function stage(opts: StageOpts): Promise<{ site?: Partial<Site>; files: Ap
 
 async function buildSite(prompt: string, model?: string, single = false): Promise<BuildResult> {
   const steps: string[] = ['design'];
+  const notes: string[] = [];
   // Stage 1: the stylesheet IS the design. Generating it alone keeps all the attention on type, rhythm and colour.
   const css = await stage({
     model, maxTokens: 9000, label: 'design',
@@ -462,7 +463,7 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
       if (!/gradient\(/.test(css)) return 'the stylesheet had no gradients for depth';
       return null;
     },
-  }).catch(() => ({ files: [] as AppFile[], site: undefined }));
+  }).catch((e: Error) => { notes.push('design: ' + e.message.slice(0, 220)); return { files: [] as AppFile[], site: undefined }; });
   const site = siteFrom(css.site, prompt);
   let files = css.files.length ? css.files : [{ path: 'styles.css', content: FALLBACK_CSS }];
   // The first pass sometimes returns a fragment (3-4KB). Rather than ship that or the generic fallback, ask for the
@@ -474,7 +475,7 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
       system: `You are a senior product designer completing a marketing stylesheet. Return ONLY additional CSS rules for the components below - no reset, no <html> or <body> rules, no @import, 120-180 lines, complete. Use the same token and class names as the existing file where they exist.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
       user: `Brand/site brief: ${prompt}\n\nEXISTING stylesheet (extend it, do not repeat it):\n${firstCss.slice(0, 6000)}\n\nWrite the CSS this site still needs: sticky nav, hero, section headers, feature cards, buttons, pricing table, testimonial, FAQ, footer, forms, utilities and three breakpoints.`,
       check: f => ((f.find(x => x.path === 'styles.css')?.content?.length ?? 0) < 2200 ? 'the stylesheet additions were too short' : null),
-    }).catch(() => null);
+    }).catch((e: Error) => { notes.push('design2: ' + e.message.slice(0, 220)); return null; });
     const add = extra?.files.find(f => f.path === 'styles.css')?.content ?? '';
     if (add.trim()) files = [{ path: 'styles.css', content: firstCss + '\n\n/* ---- components ---- */\n' + add }];
   }
@@ -485,7 +486,7 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
     model, maxTokens: 11000, label: 'hero',
     system: `You are a senior front-end engineer building pages against an EXISTING stylesheet. Use its class names. The <head> MUST include a <link rel="stylesheet" href="styles.css"> tag and the page MUST end with <script src="main.js" defer></script>; a tiny <style> block is allowed for scroll-reveal only.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['index.html', 'main.js']))}\nindex.html: one page, under 110 lines and under 7000 characters, complete document${single ? ' (standalone landing page: navigation anchors to sections on this page, never to other .html files)' : ''}, with at least three inline SVG graphics (a hero illustration/mockup, a data-viz sparkline or bars, and icons) and data-reveal attributes on section headers. main.js: ~45 lines of progressive enhancement including an IntersectionObserver that adds .is-visible to [data-reveal] and animated stat counters only - mobile menu toggle, scroll reveal via IntersectionObserver, client-side form validation. No frameworks.`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\n\nSTYLESHEET (use these class names verbatim):\n${files[0].content.slice(0, 14000)}`,
-  }).catch(() => ({ files: [] as AppFile[], site: undefined }));
+  }).catch((e: Error) => { notes.push('hero: ' + e.message.slice(0, 220)); return { files: [] as AppFile[], site: undefined }; });
   // A page is mandatory, so if both attempts were cut off we ship a complete one written against the same stylesheet.
   files = merge(files, home.files.length ? home.files : [{ path: 'index.html', content: fallbackSiteHtml(site, prompt) }]);
 
@@ -500,7 +501,7 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
     model, maxTokens: 11000, label: 'pages',
     system: `You are a senior front-end engineer adding pages to an EXISTING static site. Reuse the stylesheet classes and the exact header/footer markup given to you; only the <main> content changes. Every page: full <!doctype html>, SEO <title> and meta description, relative links to styles.css and main.js.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['features.html', 'pricing.html', 'about.html']))}`,
     user: `Site: ${site.name} - ${site.tagline}\nBrief: ${prompt}\nReturn exactly 2 pages that fit this brief, each under 110 lines (e.g. features.html, pricing.html, about.html, contact.html).\n\nHEADER (copy verbatim, set aria-current on the active link):\n${header}\n\nFOOTER (copy verbatim):\n${footer}\n\nSTYLESHEET CLASSES:\n${files[0].content.slice(0, 9000)}`,
-  }).catch(() => ({ files: [] as AppFile[] })); // Extra pages are a bonus: never lose the build over them
+  }).catch((e: Error) => { notes.push('pages: ' + e.message.slice(0, 220)); return { files: [] as AppFile[] }; }); // Extra pages are a bonus: never lose the build over them
   files = merge(files, extra.files);
   }
 
@@ -513,11 +514,11 @@ async function buildSite(prompt: string, model?: string, single = false): Promis
     model, maxTokens: 4000, label: 'polish',
     system: `You are a senior design engineer polishing a finished stylesheet. Return ONLY ADDITIONAL CSS rules to append - no @import, no reset, no rules that already exist, at most 60 lines, under 6000 characters.\n${STANDARD}\n${JSON_SHAPE(fileSpec(['styles.css']))}`,
     user: `Site: ${site.name}\nBrief: ${prompt}\nMissing or weak: ${issues.length ? issues.join('; ') : 'hover/focus polish, depth, responsive gaps'}\n\nEXISTING styles.css (do not repeat any of it):\n${cssSoFar.slice(0, 12000)}`,
-  }).catch(() => null);
+  }).catch((e: Error) => { notes.push('polish: ' + e.message.slice(0, 220)); return null; });
   const additions = polished?.files.find(f => f.path === 'styles.css')?.content ?? '';
   if (additions.trim()) files = merge(files, [{ path: 'styles.css', content: cssSoFar + '\n\n/* ---- polish ---- */\n' + additions }]);
 
-  return { files: finalise(files), site, steps };
+  return { files: finalise(files), site, steps, notes };
 }
 
 /* ----------------------------------------------------------------- web ----------------------------------------------------------------- */
@@ -568,7 +569,7 @@ async function buildWeb(prompt: string, model?: string): Promise<BuildResult> {
       if (!/--/.test(css)) return 'the stylesheet had no design tokens';
       return null;
     },
-  }).catch(() => ({ files: [] as AppFile[], site: undefined }));
+  }).catch((e: Error) => { notes.push('design: ' + e.message.slice(0, 220)); return { files: [] as AppFile[], site: undefined }; });
   const site = siteFrom(css.site, prompt);
   const appCss = css.files.find(f => f.path === 'app/globals.css')?.content ?? FALLBACK_CSS;
   const files: AppFile[] = [
