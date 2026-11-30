@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Icon from '../Icon';
 import { ErrorNote, useWs } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { ApiError, api } from '@/lib/client/api';
 import { postFile } from '@/lib/client/upload';
 import { useBrand, briefFor } from './useBrand';
@@ -142,7 +143,7 @@ export default function MetaAds() {
   return <div className="meta">
     <div className="meta-bar"><div><span className="kicker">AI CMO · Meta Ads</span><b>{a.selected?.adAccountName}</b><span className="small muted">{a.selected?.adAccountId} · {cur} · runs as {a.selected?.pageName ?? 'no Page selected'}</span></div>
       <span className="meta-safe"><Icon name="lock" size={12} />Everything is created paused. Spend starts only after you confirm Launch.</span></div>
-    <ErrorNote error={err} onClose={() => setErr(null)} />
+    <AiErrorNote error={err} onClose={() => setErr(null)} />
     <div className="meta-flow">
       <section className="panel meta-step"><header><span className="meta-n">1</span><h3>Audience</h3>{est && <span className="meta-reach"><b>{big(est.mauLower)}–{big(est.mauUpper)}</b> monthly reach{est.dau ? ` · ~${big(est.dau)}/day` : ''}{!est.ready && ' · still estimating'}</span>}</header>
         <label className="label">What you&apos;re promoting<textarea className="input" rows={4} value={product} onChange={e => setProduct(e.target.value)} placeholder="Product, who it's for, what it costs, the URL…" /></label>

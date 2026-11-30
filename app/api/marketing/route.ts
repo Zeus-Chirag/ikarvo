@@ -3,7 +3,8 @@ import { requireActor, consumeQuota } from '@/lib/auth';
 import { chat, parseJson } from '@/lib/ai';
 import { refund } from '@/lib/credits';
 import { fail, readJson, str } from '@/lib/http';
-import { campaignEmailTarget, generateValidated, normCampaign, normListing, normSocial, socialPostTarget } from '@/lib/marketing-validate';
+import { campaignEmailTarget, generateListingDoc, generateSocialCalendar, generateValidated, normCampaign, socialPostTarget } from '@/lib/marketing-validate';
+import type { GenerateValidatedResult } from '@/lib/marketing-validate';
 export const runtime = 'nodejs';
 export const maxDuration = 90;
 
@@ -31,11 +32,19 @@ export async function POST(req: Request) {
   const system = `You are a senior growth marketer. Write specific, non-generic copy. No invented stats, testimonials or claims beyond the brief. Avoid cliches like "revolutionize", "unlock", "game-changer", "elevate". Return ONLY one strict JSON object, no prose outside it, shaped exactly like: ${shape}`;
   const user = `Strategy brief: ${str(b.brief, 6000) || '(none)'}\nProduct: ${product}\nAudience: ${str(b.audience, 400)}\nGoal: ${str(b.goal, 300)}\nVoice: ${str(b.voice, 200)}\nPlan length: ${days} days${kind === 'social' ? `\nWrite ${postTarget} posts covering dayOffset 0 to ${days - 1}.` : ''}${kind === 'campaign' ? `\nWrite ${emailTarget} campaign emails, sequenced across the ${days} days.` : ''}`;
 
-  const r = await generateValidated<unknown>({
-    what: WHAT[kind], system, user, maxTokens: BUDGET[kind], attempts: 2,
-    generate: a => chat({ ...a, json: true }), parse: parseJson,
-    norm: raw => kind === 'campaign' ? normCampaign(raw, days) : kind === 'social' ? normSocial(raw, days) : normListing(raw),
-  });
+  // Campaign is one shape. Social and listing get one bounded top-up call when the first answer is short,
+  // so a user still receives a usable calendar/listing instead of a 422 (the 422 stays for a real shortfall).
+  let r: GenerateValidatedResult<unknown>;
+  if (kind === 'social') {
+    r = await generateSocialCalendar({ days, system, user, maxTokens: BUDGET[kind], generate: a => chat({ ...a, json: true }), parse: parseJson });
+  } else if (kind === 'listing') {
+    r = await generateListingDoc({ system, user, maxTokens: BUDGET[kind], generate: a => chat({ ...a, json: true }), parse: parseJson });
+  } else {
+    r = await generateValidated<unknown>({
+      what: WHAT[kind], system, user, maxTokens: BUDGET[kind], attempts: 2,
+      generate: a => chat({ ...a, json: true }), parse: parseJson, norm: raw => normCampaign(raw, days),
+    });
+  }
   if (!r.ok) { await refund(actor, 'marketing'); return fail(r.status, r.message); }
   return NextResponse.json({ result: r.value, model: r.model, kind, days, ...(r.notes.length ? { notes: r.notes } : {}) });
 }

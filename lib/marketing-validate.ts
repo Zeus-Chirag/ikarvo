@@ -37,6 +37,7 @@ export const num = (v: unknown, lo: number, hi: number, dflt: number): number =>
 };
 
 export const countWords = (s: string): number => (s.trim().match(/\S+/g) ?? []).length;
+const keyOf = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
 /** Trim to a character limit at a word boundary, keeping the result inside the limit. */
 export function clampText(s: string, max: number): string {
@@ -62,8 +63,13 @@ export type Campaign = { positioning: string; headline: string; subhead: string;
 /** How many launch emails a campaign of `days` days should carry (2 for a 3-day sprint, 5 for 30 days). */
 export const campaignEmailTarget = (days: number): number => Math.min(5, Math.max(2, Math.ceil(num(days, 3, 30, 14) / 7)));
 
-/** How many social posts a window of `days` should carry (8-12, more for longer windows). */
-export const socialPostTarget = (days: number): number => Math.min(12, Math.max(8, Math.round(num(days, 3, 30, 14) / 3)));
+/** Minimum posts a calendar must contain. A 3-day sprint should not need 8 posts; 14+ days needs 8. */
+export const socialPostMin = (days: number): number => Math.min(8, Math.max(3, Math.ceil(num(days, 3, 30, 14) * 0.6)));
+/** How many posts to ask for in the first pass: the minimum plus a little slack (never more than 12). */
+export const socialPostTarget = (days: number): number => {
+  const d = num(days, 3, 30, 14);
+  return Math.min(12, Math.max(socialPostMin(d), d >= 14 ? 10 : Math.min(7, socialPostMin(d) + 2)));
+};
 
 export function normCampaign(raw: unknown, days = 14): Norm<Campaign> {
   const issues: string[] = []; const notes: string[] = [];
@@ -102,7 +108,7 @@ export function normCampaign(raw: unknown, days = 14): Norm<Campaign> {
 export const SOCIAL_CHANNELS = ['X', 'LinkedIn', 'Threads', 'Bluesky', 'Facebook', 'Instagram', 'TikTok'] as const;
 export type SocialChannel = (typeof SOCIAL_CHANNELS)[number];
 export const CHANNEL_LIMITS: Record<SocialChannel, number> = { X: 280, LinkedIn: 3000, Threads: 500, Bluesky: 300, Facebook: 5000, Instagram: 2200, TikTok: 2200 };
-type SocialPost = { channel: SocialChannel; dayOffset: number; time: string; text: string; hashtags: string[] };
+export type SocialPost = { channel: SocialChannel; dayOffset: number; time: string; text: string; hashtags: string[] };
 
 const channelOf = (v: unknown): SocialChannel | null => {
   const s = text(v, 40).toLowerCase();
@@ -123,7 +129,8 @@ function normalizeTime(v: unknown): string {
   return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
 }
 
-export function normSocial(raw: unknown, days = 14): Norm<{ posts: SocialPost[] }> {
+/** `partial` accepts a short answer so a top-up can fill the gap; the final pass is always strict. */
+export function normSocial(raw: unknown, days = 14, opts: { partial?: boolean; cap?: number } = {}): Norm<{ posts: SocialPost[] }> {
   const issues: string[] = []; const notes: string[] = [];
   const window = num(days, 3, 30, 14);
   const r = isRec(raw) ? raw : {};
@@ -131,11 +138,15 @@ export function normSocial(raw: unknown, days = 14): Norm<{ posts: SocialPost[] 
 
   const rawPosts = recs(r.posts);
   const posts: SocialPost[] = [];
-  let dropped = 0;
+  const seen = new Set<string>();
+  let dropped = 0; let duplicates = 0;
   for (const p of rawPosts) {
     const channel = channelOf(p.channel);
     const body = text(p.text, 6000);
     if (!channel || !body) { dropped++; continue; }
+    const key = body.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (seen.has(key)) { duplicates++; continue; }
+    seen.add(key);
     const limited = body.length > CHANNEL_LIMITS[channel] ? clampText(body, CHANNEL_LIMITS[channel]) : body;
     posts.push({
       channel, dayOffset: num(p.dayOffset ?? p.day, 0, window - 1, 0), time: normalizeTime(p.time),
@@ -143,14 +154,19 @@ export function normSocial(raw: unknown, days = 14): Norm<{ posts: SocialPost[] 
     });
   }
   if (dropped) notes.push(`${dropped} post(s) with an unknown channel or empty text dropped.`);
-  if (posts.length < 8) issues.push(`only ${posts.length} usable post(s); 8-12 posts are required.`);
+  if (duplicates) notes.push(`${duplicates} duplicate post(s) merged.`);
+  const min = socialPostMin(window);
+  if (!opts.partial) {
+    if (posts.length < min) issues.push(`only ${posts.length} usable post(s); at least ${min} are required for a ${window}-day plan.`);
+  } else if (!posts.length) issues.push('no usable posts were returned.');
 
   let kept = posts.sort((a, b) => a.dayOffset - b.dayOffset);
-  if (kept.length > 12) {
-    // Keep an even sample across the window rather than the first 12, so late days stay covered.
-    const step = kept.length / 12;
-    kept = Array.from({ length: 12 }, (_, i) => kept[Math.floor(i * step)]).filter(Boolean);
-    notes.push(`sampled 12 of ${posts.length} posts across the window.`);
+  const cap = Math.min(12, Math.max(1, opts.cap ?? 12));
+  if (kept.length > cap) {
+    // Keep an even sample across the window rather than the first `cap`, so late days stay covered.
+    const step = kept.length / cap;
+    kept = Array.from({ length: cap }, (_, i) => kept[Math.floor(i * step)]).filter(Boolean);
+    notes.push(`sampled ${cap} of ${posts.length} posts across the window.`);
   }
   // Spread the posts across the whole requested window: first post day 0, last post day days-1.
   if (kept.length >= 2) {
@@ -167,7 +183,11 @@ export function normSocial(raw: unknown, days = 14): Norm<{ posts: SocialPost[] 
 export type Listing = { name: string; tagline: string; description: string; firstComment: string; topics: string[]; features: string[]; faq: { q: string; a: string }[] };
 export const LISTING_LIMITS = { tagline: 60, description: 260 } as const;
 
-export function normListing(raw: unknown): Norm<Listing> {
+/** Minimum counts for a complete Store listing. */
+export const LISTING_MIN = { faq: 3, topics: 2, features: 3, firstComment: 20 } as const;
+
+/** `partial` accepts whatever came back so a top-up can fill the gaps; the final pass is always strict. */
+export function normListing(raw: unknown, opts: { partial?: boolean } = {}): Norm<Listing> {
   const issues: string[] = []; const notes: string[] = [];
   const r = isRec(raw) ? raw : {};
   if (!isRec(raw)) issues.push('The listing was not a JSON object.');
@@ -178,28 +198,28 @@ export function normListing(raw: unknown): Norm<Listing> {
   const taglineRaw = text(r.tagline, 300);
   const tagline = clampText(taglineRaw, LISTING_LIMITS.tagline);
   if (taglineRaw && tagline !== taglineRaw) notes.push(`tagline trimmed to ${LISTING_LIMITS.tagline} characters.`);
-  if (tagline.length < 8) issues.push('tagline is missing or too short.');
 
   const descRaw = text(r.description, 2000);
   const description = clampText(descRaw, LISTING_LIMITS.description);
   if (descRaw && description !== descRaw) notes.push(`description trimmed to ${LISTING_LIMITS.description} characters.`);
-  if (description.length < 40) issues.push('description is missing or too short.');
 
   const firstComment = text(r.firstComment, 2000);
-  if (firstComment.length < 20) issues.push('firstComment (the maker comment) is missing.');
-
-  const topicsRaw = textList(r.topics, 40, 10);
-  const topics = topicsRaw.slice(0, 5);
-  if (topics.length < 2) issues.push(`only ${topics.length} topic(s); at least 2 are required.`);
-
-  const featuresRaw = textList(r.features, 140, 20);
-  const features = featuresRaw.slice(0, 10);
-  if (features.length < 3) issues.push(`only ${features.length} feature bullet(s); at least 3 are required.`);
-
+  const topics = textList(r.topics, 40, 10).slice(0, 5);
+  const features = textList(r.features, 140, 20).slice(0, 10);
   const faqRaw = recs(r.faq);
   const faq = faqRaw.map(f => ({ q: text(f.q ?? f.question, 200), a: text(f.a ?? f.answer, 1200) })).filter(f => f.q && f.a).slice(0, 8);
-  if (faq.length < 3) issues.push(`only ${faq.length} FAQ pair(s); at least 3 are required.`);
   if (faqRaw.length && faq.length < faqRaw.length) notes.push(`${faqRaw.length - faq.length} incomplete FAQ pair(s) dropped.`);
+
+  if (!opts.partial) {
+    if (tagline.length < 8) issues.push('tagline is missing or too short.');
+    if (description.length < 40) issues.push('description is missing or too short.');
+    if (firstComment.length < LISTING_MIN.firstComment) issues.push('firstComment (the maker comment) is missing.');
+    if (topics.length < LISTING_MIN.topics) issues.push(`only ${topics.length} topic(s); at least ${LISTING_MIN.topics} are required.`);
+    if (features.length < LISTING_MIN.features) issues.push(`only ${features.length} feature bullet(s); at least ${LISTING_MIN.features} are required.`);
+    if (faq.length < LISTING_MIN.faq) issues.push(`only ${faq.length} FAQ pair(s); at least ${LISTING_MIN.faq} are required.`);
+  } else if (!tagline && !description && !features.length && !faq.length) {
+    issues.push('the listing came back empty.');
+  }
 
   return failShape({ name, tagline, description, firstComment, topics, features, faq }, issues, notes);
 }
@@ -487,5 +507,138 @@ export async function generateValidated<T>(o: GenerateValidatedOpts<T>): Promise
     ok: false,
     status: 422,
     message: `The AI could not produce a complete ${o.what}: ${last || 'the answer came back incomplete'}. Nothing was charged. Try again; if it keeps happening, make the request smaller (for example a shorter article or fewer days).`,
+  };
+}
+
+/* ------------------------------------------------------------------ targeted top-up */
+
+export type GenerateDeps = {
+  generate: (a: GenerateArgs) => Promise<GenerateOutput>;
+  parse: (text: string) => unknown;
+};
+
+const socialFailure = (days: number, count: number, why: string): Extract<GenerateValidatedResult<never>, { ok: false }> => {
+  const min = socialPostMin(days);
+  const detail = why || `only ${count} usable post(s); a ${days}-day plan needs at least ${min}`;
+  return {
+    ok: false, status: 422,
+    message: `The AI could not produce a complete social calendar: ${detail} It already tried one targeted top-up for the missing posts and still fell short. Nothing was charged. Try again; if it keeps happening, pick a shorter plan.`,
+  };
+};
+
+/**
+ * Social calendar with one bounded top-up. A short first answer is not thrown away: one small follow-up
+ * call asks for exactly the missing number of posts (on day offsets not yet covered), the two answers are
+ * merged, deduplicated and re-spread across the window, and only then validated strictly. A provider error
+ * (429/503) is surfaced as-is; a persistent shortfall is the honest 422.
+ */
+export async function generateSocialCalendar(o: GenerateDeps & { days: number; system: string; user: string; maxTokens: number }): Promise<GenerateValidatedResult<{ posts: SocialPost[] }>> {
+  const days = num(o.days, 3, 30, 14);
+  const min = socialPostMin(days);
+  const first = await generateValidated<{ posts: SocialPost[] }>({
+    what: 'social calendar', system: o.system, user: o.user, maxTokens: o.maxTokens,
+    generate: o.generate, parse: o.parse, norm: raw => normSocial(raw, days, { partial: true, cap: 12 }),
+  });
+  if (!first.ok) return first;
+  const notes = [...first.notes];
+  let posts = first.value.posts;
+  if (posts.length < min) {
+    const covered = [...new Set(posts.map(p => p.dayOffset))].sort((a, b) => a - b);
+    const need = Math.min(12 - posts.length, min - posts.length);
+    const ask = Math.max(2, Math.min(6, need + 2));
+    const top = await generateValidated<{ posts: SocialPost[] }>({
+      what: 'social calendar top-up', maxTokens: Math.min(2000, Math.max(1200, Math.round(o.maxTokens * 0.7))), attempts: 2,
+      system: `${o.system}\n\nThis is a TOP-UP request: return ONLY additional posts that are not already in the calendar.`,
+      user: `An earlier answer produced ${posts.length} usable posts for this ${days}-day plan (days already covered: ${covered.join(', ')}).\nWrite exactly ${ask} ADDITIONAL posts with dayOffset values spread over days 0-${days - 1}; do not repeat the existing posts.\nReturn ONLY JSON shaped exactly like {"posts":[{"channel":string,"dayOffset":number,"time":"HH:MM","text":string,"hashtags":[string]}]}.`,
+      generate: o.generate, parse: o.parse, norm: raw => normSocial(raw, days, { partial: true, cap: 12 }),
+    });
+    if (top.ok) {
+      const seen = new Set(posts.map(p => keyOf(p.text)));
+      const extra = top.value.posts.filter(p => { const k = keyOf(p.text); if (seen.has(k)) return false; seen.add(k); return true; });
+      if (extra.length) { posts = posts.concat(extra); notes.push(`Added ${extra.length} more post(s) in a targeted top-up so the ${days}-day plan is complete.`); }
+      notes.push(...top.notes);
+    } else if (top.status === 429 || top.status >= 500) {
+      return top;
+    } else {
+      notes.push('The targeted top-up for the missing posts did not come back complete.');
+    }
+  }
+  const final = normSocial({ posts }, days);
+  if (final.ok) return { ok: true, value: final.value, notes: [...notes, ...final.notes], model: first.model };
+  return socialFailure(days, final.value.posts.length, final.issues.join(' '));
+}
+
+type ListingTopUpShape = { faq: { q: string; a: string }[]; topics: string[]; features: string[]; firstComment: string };
+
+const normListingTopUp = (missing: { faq: number; topics: number; features: number; firstComment: boolean }) => (raw: unknown): Norm<ListingTopUpShape> => {
+  const r = isRec(raw) ? raw : {};
+  const faq = recs(r.faq).map(f => ({ q: text(f.q ?? f.question, 200), a: text(f.a ?? f.answer, 1200) })).filter(f => f.q && f.a).slice(0, Math.max(2, missing.faq + 2));
+  const topics = textList(r.topics, 40, 10).slice(0, Math.max(1, missing.topics + 2));
+  const features = textList(r.features, 140, 20).slice(0, Math.max(1, missing.features + 2));
+  const firstComment = text(r.firstComment, 400);
+  const ok = !!(faq.length || topics.length || features.length || firstComment);
+  return { ok, value: { faq, topics, features, firstComment }, issues: ok ? [] : ['The top-up answer had no FAQ pairs, topics, features or firstComment.'], notes: [] };
+};
+
+/**
+ * Store listing with one bounded top-up. Name/tagline/description are kept from the first answer; one small
+ * follow-up call fills only the missing FAQ pairs / topics / features / maker comment, then the merged listing
+ * is validated strictly. Provider errors pass through; a persistent shortfall is the honest 422.
+ */
+export async function generateListingDoc(o: GenerateDeps & { system: string; user: string; maxTokens: number }): Promise<GenerateValidatedResult<Listing>> {
+  const first = await generateValidated<Listing>({
+    what: 'launch listing', system: o.system, user: o.user, maxTokens: o.maxTokens,
+    generate: o.generate, parse: o.parse, norm: raw => normListing(raw, { partial: true }),
+  });
+  if (!first.ok) return first;
+  const notes = [...first.notes];
+  let l = first.value;
+  const gap = () => ({
+    faq: Math.max(0, LISTING_MIN.faq - l.faq.length),
+    topics: Math.max(0, LISTING_MIN.topics - l.topics.length),
+    features: Math.max(0, LISTING_MIN.features - l.features.length),
+    firstComment: l.firstComment.length < LISTING_MIN.firstComment,
+  });
+  const m = gap();
+  if (m.faq || m.topics || m.features || m.firstComment) {
+    const ask = [
+      m.faq ? `exactly ${m.faq} FAQ pair(s) (a real question and a useful answer)` : '',
+      m.topics ? `exactly ${m.topics} topic(s)` : '',
+      m.features ? `exactly ${m.features} feature bullet(s)` : '',
+      m.firstComment ? 'one firstComment (the maker comment, at least 20 characters)' : '',
+    ].filter(Boolean).join('; ');
+    const top = await generateValidated<ListingTopUpShape>({
+      what: 'listing detail top-up', maxTokens: Math.min(1200, Math.max(600, Math.round(o.maxTokens * 0.6))), attempts: 2,
+      system: `${o.system}\n\nThis is a TOP-UP request for an existing listing. Return ONLY the missing fields; do not repeat what already exists.`,
+      user: `${o.user}\n\nAn earlier answer produced a listing with ${l.faq.length} FAQ pair(s), ${l.topics.length} topic(s), ${l.features.length} feature bullet(s) and ${l.firstComment.length >= LISTING_MIN.firstComment ? 'a usable' : 'no usable'} firstComment.\nWrite ${ask}.\nReturn ONLY JSON shaped exactly like {"faq":[{"q":string,"a":string}],"topics":[string],"features":[string],"firstComment":string}.`,
+      generate: o.generate, parse: o.parse, norm: normListingTopUp(m),
+    });
+    if (top.ok && (top.value.faq.length || top.value.topics.length || top.value.features.length || top.value.firstComment)) {
+      const uniqText = (base: string[], extra: string[], cap: number) => {
+        const seen = new Set(base.map(keyOf));
+        const out = [...base];
+        for (const x of extra) { const k = keyOf(x); if (!k || seen.has(k)) continue; seen.add(k); out.push(x); }
+        return out.slice(0, cap);
+      };
+      l = {
+        ...l,
+        topics: uniqText(l.topics, top.value.topics, 5),
+        features: uniqText(l.features, top.value.features, 10),
+        faq: l.faq.concat(top.value.faq.filter(f => !l.faq.some(x => keyOf(x.q) === keyOf(f.q)))).slice(0, 8),
+        firstComment: l.firstComment.length >= LISTING_MIN.firstComment ? l.firstComment : (top.value.firstComment || l.firstComment),
+      };
+      notes.push('Added the missing FAQ pairs / topics / features in a targeted top-up.');
+      notes.push(...top.notes);
+    } else if (!top.ok && (top.status === 429 || top.status >= 500)) {
+      return top;
+    } else {
+      notes.push('The targeted top-up for the missing listing details did not come back complete.');
+    }
+  }
+  const final = normListing(l);
+  if (final.ok) return { ok: true, value: final.value, notes: [...notes, ...final.notes], model: first.model };
+  return {
+    ok: false, status: 422,
+    message: `The AI could not produce a complete launch listing: ${final.issues.join(' ')} It already tried one targeted top-up for the missing details and still fell short. Nothing was charged. Try again; if it keeps happening, describe the product in one specific sentence.`,
   };
 }

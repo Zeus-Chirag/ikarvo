@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Icon from '../Icon';
-import { useWs, ErrorNote } from '../ws';
+import { useWs } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { api } from '@/lib/client/api';
 import type { Doc } from '@/lib/client/store';
 import { useBrand, briefFor } from './useBrand';
@@ -33,7 +34,7 @@ export default function HackerNews() {
       <label className="label">Technical notes (stack, what is hard, what is rough)<textarea rows={5} value={notes} onChange={e => setNotes(e.target.value)} /></label>
       <button className="btn primary wide" disabled={busy} onClick={gen}>{busy ? <><span className="spin" />Drafting…</> : cur ? 'Draft 3 new variations' : 'Draft 3 variations'}</button>
       {!!error && !busy && <button className="btn ghost sm" onClick={gen}>Try again</button>}
-      <ErrorNote error={error} onClose={() => setError(null)} /></section>
+      <AiErrorNote error={error} onClose={() => setError(null)} /></section>
     <section className="docs">{!cur ? <div className="blank"><h3>Launch where builders read</h3><p>Honest first-person posts that invite feedback. Draft them here, then submit from your own HN account.</p></div> : <>
       {!cur.variants.length && <div className="blank"><h3>No drafts in this set</h3><p>The API answered but returned no usable drafts. Add technical notes (what you built, the stack, what is rough) and try again.</p><button className="btn sm" disabled={busy} onClick={gen}>Try again</button></div>}
       {cur.variants.map((v, i) => <article key={i} className="card spaced">{v.angle && <span className="chip">{v.angle}</span>}<h3>{v.title || 'Untitled draft'}</h3><p className="pre">{v.body || 'No body was returned for this draft.'}</p>

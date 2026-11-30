@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Icon from '../Icon';
-import { useWs, ErrorNote, Acts } from '../ws';
+import { useWs, Acts } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { api } from '@/lib/client/api';
 import { useBrand, briefFor } from './useBrand';
 
@@ -65,7 +66,7 @@ export default function VoiceLab() {
       <button className="btn wide" disabled={!!busy || headline.trim().length < 4} onClick={ab}>{busy === 'ab' ? <><span className="spin" />Writing variants…</> : 'Write 6 test variants'}</button>
       {!status.ai.ok && <p className="small muted">AI variants are coming soon to this workspace: the readability check above still works and its results are saved with the run.</p>}
       {!!error && !busy && <button className="btn ghost sm" onClick={v ? ab : check}>{v ? 'Try the headline variants again' : 'Try the voice check again'}</button>}
-      <ErrorNote error={error} onClose={() => setError(null)} />
+      <AiErrorNote error={error} onClose={() => setError(null)} />
     </section>
     <section className="docs">
       {!v && !variants && <div className="blank"><h3>Sound like one company everywhere</h3><p>Check any copy against your voice, then generate headline variants that each test one hypothesis.</p></div>}

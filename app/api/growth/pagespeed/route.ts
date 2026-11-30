@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { requireActor } from '@/lib/auth';
 import { envValue } from '@/lib/env';
-import { normalizeUrl, safeFetch } from '@/lib/site';
-import { fail, readJson, str } from '@/lib/http';
+import { safeFetch } from '@/lib/site';
+import { readJson } from '@/lib/http';
 import {
   cacheState, NO_SCORES, scorePage, sourceLabel, type CacheEntry, type Diagnostics, type Scores, type Strategy,
 } from './estimate';
+import { checkPageUrl } from './url';
 
 export const runtime = 'nodejs';
 export const maxDuration = 90;
@@ -121,8 +122,10 @@ function respond(p: Payload) {
  */
 export async function POST(req: Request) {
   const actor = await requireActor(); if (actor instanceof NextResponse) return actor;
-  const b = await readJson(req); let u: URL;
-  try { u = normalizeUrl(str(b?.url, 400)); } catch { return fail(400, 'Enter a valid URL.'); }
+  const b = await readJson(req);
+  const check = checkPageUrl(b?.url);
+  if (!check.ok) return NextResponse.json({ error: check.error, code: check.code, field: check.field }, { status: 400 });
+  const u = check.url;
   const strategy: Strategy = b?.strategy === 'desktop' ? 'desktop' : 'mobile';
   const cacheKey = `${u.toString()}|${strategy}`;
   const entry = CACHE.get(cacheKey);

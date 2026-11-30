@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
 import { useWs, ErrorNote, FromNote, Acts } from './ws';
 import { api, download } from '@/lib/client/api';
+import { campaignRenderable, listingRenderable, newestByUpdatedAt, schedulePlannedPosts } from '@/lib/marketing-calendar';
 import type { Doc } from '@/lib/client/store';
 import Strategy from './growth/Strategy';
 import Community from './growth/Community';
@@ -65,9 +66,24 @@ export default function Marketing() {
   const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null);
   const [notes, setNotes] = useState<string[]>([]); const [lastKind, setLastKind] = useState<'social' | 'campaign' | 'listing' | null>(null);
   const [posts, setPosts] = useState<Doc<Post>[]>([]); const [campaign, setCampaign] = useState<Campaign | null>(null); const [listing, setListing] = useState<Listing | null>(null);
+  const [keptPrev, setKeptPrev] = useState(false);
   const [draft, setDraft] = useState<Post>({ channel: 'X', when: localInput(new Date(Date.now() + 86400000)), text: '', hashtags: [] });
 
   useEffect(() => { store.list<Post>('posts').then(setPosts).catch(setError); }, [store]);
+  // Posts rehydrate above; campaigns/listings were saved but never read back, so a reload showed the
+  // empty state even though the generated copy existed. Load the newest saved doc once on mount.
+  useEffect(() => {
+    let alive = true;
+    store.list<{ brief: typeof brief; campaign: Campaign }>('campaigns').then(list => {
+      const c = newestByUpdatedAt(list)?.data?.campaign;
+      if (alive && campaignRenderable(c)) setCampaign(prev => prev ?? c!);
+    }).catch(() => {});
+    store.list<Listing>('listings').then(list => {
+      const l = newestByUpdatedAt(list)?.data;
+      if (alive && listingRenderable(l)) setListing(prev => prev ?? l!);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [store]);
   useEffect(() => { const d = brandDoc?.docs; if (d) setBrief(b => ({ ...b, product: `${d.product.name}: ${d.product.oneLiner} ${d.product.whatItDoes}`.slice(0, 600), audience: d.positioning.icp.map(i => i.segment).join('; ').slice(0, 300), voice: d.voice.traits.join(', ') })); }, [brandDoc]);
   async function publish(p: Doc<Post>) {
     const ch = SLUG[p.data.channel]; if (!ch) return;
@@ -78,28 +94,38 @@ export default function Marketing() {
   const sorted = [...posts].sort((a, b) => a.data.when.localeCompare(b.data.when));
 
   async function gen(kind: 'social' | 'campaign' | 'listing') {
-    setBusy(kind); setError(null); setNotes([]); setLastKind(kind);
+    setBusy(kind); setError(null); setNotes([]); setKeptPrev(false); setLastKind(kind);
     const days = Math.min(30, Math.max(3, Number(brief.days) || 14));
     try {
+      if (brief.product.trim().length < 8) throw new Error('Write the strategy brief first: the product field needs at least 8 characters before a generator can run. Open Strategy, write the brief, then try again.');
       const r = await api<{ result: { posts?: { channel: string; dayOffset: number; time: string; text: string; hashtags: string[] }[] } & Campaign & Listing; notes?: string[] }>('/api/marketing', { kind, ...brief, days, brief: briefFor(brandDoc) });
       setNotes(r.notes ?? []);
       if (kind === 'social') {
         const planned = r.result.posts ?? [];
         if (!planned.length) throw new Error('The AI returned no posts, so nothing was added to your calendar. Nothing was charged: try again, or shorten the brief.');
-        const base = new Date(); base.setHours(0, 0, 0, 0); const saved: Doc<Post>[] = [];
-        for (const p of planned) { const d = new Date(base); d.setDate(d.getDate() + 1 + (Number(p.dayOffset) || 0)); const [hh, mm] = (p.time || '10:00').split(':').map(Number); d.setHours(hh || 10, mm || 0);
-          saved.push(await store.save<Post>('posts', { title: `${p.channel} post`, data: { channel: p.channel, when: localInput(d), at: d.toISOString(), text: p.text, hashtags: p.hashtags ?? [], approved: false } })); }
+        const scheduled = schedulePlannedPosts(planned);
+        const saved: Doc<Post>[] = [];
+        for (const p of scheduled) {
+          saved.push(await store.save<Post>('posts', { title: `${p.channel} post`, data: { channel: p.channel, when: p.when, at: p.at, text: p.text, hashtags: p.hashtags, approved: false } }));
+        }
         setPosts(x => [...saved, ...x]); toast(`${saved.length} posts added to your calendar across ${days} days`);
       } else if (kind === 'campaign') {
         const c = r.result;
         if (!c.headline || !c.angles?.length || !c.emails?.length || !c.adCopy?.length) throw new Error('The campaign came back incomplete, so it was not saved. Nothing was charged: try again, or shorten the brief.');
-        setCampaign(c); await store.save('campaigns', { title: c.headline, data: { brief, campaign: c } });
+        setCampaign(c); // render the copy immediately from the response, before the save round-trip
+        await store.save('campaigns', { title: c.headline, data: { brief, campaign: c } });
       } else {
         const l = r.result;
         if (!l.name || !l.tagline || !l.features?.length || !l.faq?.length) throw new Error('The listing came back incomplete, so it was not saved. Nothing was charged: try again, or shorten the brief.');
-        setListing(l); await store.save('listings', { title: l.name, data: l });
+        setListing(l); // render immediately, then persist
+        await store.save('listings', { title: l.name, data: l });
       }
-    } catch (e) { setError(e); } finally { setBusy(''); }
+    } catch (e) {
+      setError(e);
+      // A 429/error must never wipe a result the user already has: keep it on screen and say so.
+      const hasResult = (kind === 'campaign' && !!campaign) || (kind === 'listing' && !!listing) || (kind === 'social' && posts.length > 0);
+      if (hasResult) setKeptPrev(true);
+    } finally { setBusy(''); }
   }
   async function addPost() { if (!draft.text.trim()) return; try { const d = await store.save<Post>('posts', { title: `${draft.channel} post`, data: { ...draft, at: new Date(draft.when).toISOString(), approved: false } }); setPosts(x => [d, ...x]); setDraft({ ...draft, text: '' }); toast('Post scheduled in your calendar'); } catch (e) { setError(e); } }
   async function toggle(p: Doc<Post>) { const d = await store.save<Post>('posts', { id: p.id, title: p.title, data: { ...p.data, done: !p.data.done } }); setPosts(x => x.map(y => y.id === p.id ? d : y)); }
@@ -131,9 +157,11 @@ export default function Marketing() {
           <div className="two"><button className="btn wide" disabled={!!busy} onClick={() => { setTab('campaign'); gen('campaign'); }}>{busy === 'campaign' ? 'Writing…' : 'Write campaign'}</button><button className="btn wide" disabled={!!busy} onClick={() => { setTab('listing'); gen('listing'); }}>{busy === 'listing' ? 'Writing…' : 'Write listing'}</button></div>
         </div>
         <ErrorNote error={error} onClose={() => setError(null)} />
-        {!!notes.length && <p className="small muted">Repaired before saving: {notes.join(' · ')}</p>}
+        {keptPrev && <p className="small muted">Your previous {lastKind === 'social' ? 'calendar' : lastKind === 'campaign' ? 'campaign' : 'listing'} is still shown below — nothing was lost.</p>}
+        {brief.product.trim().length < 8 && <div className="note err" role="alert"><div><strong>Write the strategy brief first</strong><p>The product brief is empty, so a generator cannot run yet. Open Strategy, write the brief, then come back.</p><button className="btn sm" onClick={() => setTab('strategy')}>Open strategy</button></div></div>}
+        {!!notes.length && <p className="small muted">What changed in this answer: {notes.join(' · ')}</p>}
         {!!error && lastKind && <button className="btn sm" disabled={!!busy} onClick={() => gen(lastKind)}>Try again</button>}
-        {brandDoc?.docs ? <p className="small ok-text">Using your strategy brief for {brandDoc.docs.product.name}.</p> : <p className="small muted">Tip: write a strategy brief first; generators will use its positioning and voice.</p>}
+        {brandDoc?.docs ? <p className="small ok-text">Using your strategy brief for {brandDoc.docs.product.name}.</p> : <p className="small muted">Tip: write a strategy brief first; generators will use its positioning and voice. <button className="btn ghost sm" onClick={() => setTab('strategy')}>Open strategy</button></p>}
         <p className="small muted">Nothing posts on its own unless you <b>approve</b> it. Approved posts are published at their time by the background scheduler ({status.scheduler.ok ? <span className="ok-text">configured</span> : <>needs {status.scheduler.missing.map(k => <code key={k}>{k} </code>)}</>}), or click Publish now.</p>
         {pub && <div className="chips">{CHANNELS.map(c => <span key={c} className={`chip ${pub.social[SLUG[c]]?.ok ? 'good' : ''}`} title={pub.social[SLUG[c]]?.missing.join(', ')}>{c} {pub.social[SLUG[c]]?.ok ? '✓' : '· not set up'}</span>)}</div>}
       </section>

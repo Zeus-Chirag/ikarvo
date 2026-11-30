@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Icon from '../Icon';
-import { useWs, ErrorNote, Pill } from '../ws';
+import { useWs, Pill } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { api } from '@/lib/client/api';
 import { cachedSettings } from '@/lib/client/settings';
 import { useBrand, briefFor } from './useBrand';
@@ -53,7 +54,7 @@ export default function Community() {
         {threads && <label className="small row"><input type="checkbox" checked={onlyIntent} onChange={e => setOnlyIntent(e.target.checked)} />Only buying-intent threads</label>}</div>
       {Object.entries(sources).filter(([, v]) => !v.startsWith('ok')).map(([k, v]) => <p key={k} className="small muted">One source is unavailable, so results may be incomplete. {v}</p>)}
       {!!error && !busy && <button className="btn ghost sm" onClick={search} disabled={!query}>Try the search again</button>}
-      <ErrorNote error={error} onClose={() => setError(null)} />
+      <AiErrorNote error={error} onClose={() => setError(null)} />
       <p className="small muted">Searches public Hacker News and Reddit. Replies are drafts. Nothing is ever posted for you; open the thread and reply as yourself.{!brand?.docs && ' Write a strategy brief first for on-brand drafts.'}</p>
     </section>
     {threads && !shown.length && <div className="blank"><h3>No matching threads</h3><p>{threads.length ? 'None of the results had buying intent. Untick the filter to see all of them.' : 'Nothing came back for this query. Try broader words, a competitor name, or a longer time window.'}</p></div>}

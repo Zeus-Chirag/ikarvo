@@ -1,7 +1,8 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import Icon from '../Icon';
-import { useWs, ErrorNote, Acts, Pill } from '../ws';
+import { useWs, Acts, Pill } from '../ws';
+import AiErrorNote from './AiErrorNote';
 import { routeTask } from './actions';
 import { api, download, fmtDate } from '@/lib/client/api';
 import type { Doc } from '@/lib/client/store';
@@ -90,7 +91,7 @@ export default function Report() {
         <button className="btn ghost wide" disabled={!facts} onClick={() => download('weekly-report.md', md(), 'text/markdown')}><Icon name="download" />Download .md</button></div>
       {!nar && <p className="small muted">The numbers below are already available without AI. Writing the summary needs an AI key; if it is unavailable the report still exports.</p>}
       {!!error && <button className="btn ghost sm" disabled={busy || !facts} onClick={write}>Try again</button>}
-      <ErrorNote error={error} onClose={() => setError(null)} />
+      <AiErrorNote error={error} onClose={() => setError(null)} />
       {!!saved.length && <><div className="divider" /><span className="label">Past reports</span>{saved.slice(0, 8).map(s => <button key={s.id} className="starter" onClick={() => { setNar(normaliseNarrative(s.data.narrative)); setFacts(normaliseFacts(s.data.facts)); }}><span>{s.title}</span><span className="small muted">{s.data.at ? fmtDate(s.data.at) : ''}</span></button>)}</>}
     </section>
     <section className="docs">

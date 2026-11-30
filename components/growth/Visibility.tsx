@@ -1,22 +1,38 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
-import { useWs, ErrorNote, Acts, Pill } from '../ws';
+import { Component, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from 'react';
+import { useWs, Acts, Pill } from '../ws';
 import { api, fmtDate } from '@/lib/client/api';
 import type { Doc } from '@/lib/client/store';
 import { useBrand } from './useBrand';
+import AiErrorNote from './AiErrorNote';
 
 type Result = { prompt: string; model: string; mentioned: boolean; position: number | null; competitors?: { name: string; mentioned: boolean }[]; excerpt: string; citations?: string[]; cited?: boolean; citedPages?: string[] };
 type Run = { brand: string; competitors?: string[]; results?: Result[]; share?: number; citedShare?: number | null; grounded?: boolean; models?: string[]; checkedAt: string };
 const MAX_PROMPTS = 15;
 const splitPrompts = (s: string) => s.split('\n').map(x => x.trim()).filter(Boolean).slice(0, MAX_PROMPTS);
 
-/** Old saved runs can be partial; never let one missing field white-screen the tab. */
-function normaliseRun(raw: Partial<Run>): Run {
+/** Last line of defence: a render bug in this tab shows a friendly note instead of the app error boundary. */
+class VisibilityBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(_e: Error, _info: ErrorInfo) { /* saved runs are intact; the user can retry */ }
+  render() {
+    if (this.state.failed) return <div className="note err" role="alert">
+      <div><strong>This panel hit a display problem</strong><p>Your saved runs are safe. Retry the check — nothing was charged.</p></div>
+      <button className="btn sm" onClick={() => this.setState({ failed: false })}>Try again</button>
+    </div>;
+    return this.props.children;
+  }
+}
+
+/** Old saved runs can be partial, null or a half-migrated shape; never let one white-screen the tab. */
+function normaliseRun(raw: Partial<Run> | null | undefined): Run {
+  const val = (raw ?? {}) as Partial<Run>;
   return {
-    brand: typeof raw.brand === 'string' ? raw.brand : '',
-    competitors: Array.isArray(raw.competitors) ? raw.competitors.filter(c => typeof c === 'string') : [],
-    results: Array.isArray(raw.results)
-      ? raw.results.filter(r => r && typeof r === 'object').map(r => ({
+    brand: typeof val.brand === 'string' ? val.brand : '',
+    competitors: Array.isArray(val.competitors) ? val.competitors.filter(c => typeof c === 'string') : [],
+    results: Array.isArray(val.results)
+      ? val.results.filter(r => r && typeof r === 'object').map(r => ({
           prompt: typeof r.prompt === 'string' ? r.prompt : '',
           model: typeof r.model === 'string' ? r.model : 'unknown',
           mentioned: !!r.mentioned,
@@ -28,11 +44,11 @@ function normaliseRun(raw: Partial<Run>): Run {
           citedPages: Array.isArray(r.citedPages) ? r.citedPages.filter(c => typeof c === 'string') : [],
         }))
       : [],
-    share: typeof raw.share === 'number' && Number.isFinite(raw.share) ? raw.share : 0,
-    citedShare: typeof raw.citedShare === 'number' && Number.isFinite(raw.citedShare) ? raw.citedShare : null,
-    grounded: !!raw.grounded,
-    models: Array.isArray(raw.models) ? raw.models.filter(m => typeof m === 'string') : [],
-    checkedAt: typeof raw.checkedAt === 'string' ? raw.checkedAt : new Date().toISOString(),
+    share: typeof val.share === 'number' && Number.isFinite(val.share) ? val.share : 0,
+    citedShare: typeof val.citedShare === 'number' && Number.isFinite(val.citedShare) ? val.citedShare : null,
+    grounded: !!val.grounded,
+    models: Array.isArray(val.models) ? val.models.filter(m => typeof m === 'string') : [],
+    checkedAt: typeof val.checkedAt === 'string' ? val.checkedAt : new Date().toISOString(),
   };
 }
 
@@ -58,13 +74,18 @@ export default function Visibility() {
   const canRun = !busy && !missingBrand && !missingPrompts;
   const whyDisabled = missingBrand ? 'Add your brand name (that is the name we look for in each answer).' : missingPrompts ? 'Add at least one prompt: the questions your buyers actually ask.' : '';
   async function run() {
-    if (!canRun) { setError(new Error(whyDisabled)); return; }
+    if (busy) return; // Retry must not double-fire while a request is in flight.
+    if (!canRun) return; // missing fields: the inline hint above already explains why
     setBusy(true); setError(null);
     try {
       const r = await api<Omit<Run, 'brand' | 'competitors'>>('/api/growth/visibility', { brand: brand.trim(), competitors: competitors.split(',').map(s => s.trim()).filter(Boolean), prompts: promptList, grounded, domain: b?.url ?? '', pages: crawlPages });
       const data = normaliseRun({ ...r, brand: brand.trim(), competitors: competitors.split(',').map(s => s.trim()).filter(Boolean) });
       const d = await store.save<Run>('visibility', { title: `${brand.trim()} visibility`, data }); setRuns(x => [d, ...x]);
-    } catch (e) { setError(e); } finally { setBusy(false); }
+    } catch (e) {
+      // Never rethrow: an hourly quota hit (429), a network blip or an odd reply must show inline,
+      // keep the saved runs above visible, and stay retryable.
+      setError(e);
+    } finally { setBusy(false); }
   }
   const latest = runs[0]?.data;
   const results = latest?.results ?? [];
@@ -73,7 +94,7 @@ export default function Visibility() {
   const compRate = (name: string) => results.length ? results.filter(r => (r.competitors ?? []).some(c => c.name === name && c.mentioned)).length / results.length : 0;
   const ownSite = (() => { try { return b?.url ? new URL(b.url.startsWith('http') ? b.url : `https://${b.url}`).hostname.replace(/^www\./, '') : ''; } catch { return ''; } })();
   const citesOwn = (url: string, cited?: boolean) => { try { return !!cited && !!ownSite && new URL(url).hostname.replace(/^www\./, '').endsWith(ownSite); } catch { return false; } };
-  return <div className="growth">
+  return <VisibilityBoundary><div className="growth">
     <section className="panel">
       <div className="row between"><h2 className="h2">AI answer visibility</h2><Pill ok={!!status.ai.ok}>{status.ai.ok ? 'AI ready' : 'AI not configured'}</Pill></div>
       <p className="small muted">Asks AI models the questions your buyers ask, then records whether your brand and competitors get named. It uses the models in <code>VISIBILITY_MODELS</code> (or <code>AI_MODEL</code>) through your provider. Plain mode is a proxy from model memory. Search-grounded mode uses live web search answers with citations. Neither is a scrape of the ChatGPT or Gemini apps.</p>
@@ -88,7 +109,7 @@ export default function Visibility() {
       {!busy && whyDisabled && <p className="small muted">{whyDisabled}</p>}
       {!status.ai.ok && <p className="small muted">AI features are coming soon to your workspace. The crawl, backlinks and report tabs work without a key.</p>}
       {!!error && canRun && <button className="btn ghost sm" onClick={run}>Try again</button>}
-      <ErrorNote error={error} onClose={() => setError(null)} />
+      <AiErrorNote error={error} onClose={() => setError(null)} onRetry={run} busy={busy} />
     </section>
     <section className="docs">
       {!latest ? <div className="blank"><h3>Are you in the answer?</h3><p>Track how often assistants recommend you, and who they recommend instead. Each run is saved so you can compare over time.</p></div> : <>
@@ -106,5 +127,5 @@ export default function Visibility() {
         {runs.length > 1 && <><h2 className="h2 spaced">History</h2><div className="table">{runs.slice(0, 10).map(r => <div key={r.id} className="tr"><span>{fmtDate(r.data.checkedAt)}</span><span className="chip">{Math.round((r.data.share ?? 0) * 100)}%</span><span className="small muted">{(r.data.results ?? []).length} answers</span></div>)}</div></>}
       </>}
     </section>
-  </div>;
+  </div></VisibilityBoundary>;
 }

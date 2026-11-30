@@ -18,9 +18,9 @@ function csp() {
   return [
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${devEval}`,
-    "style-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "img-src 'self' data: blob: https://images.unsplash.com https://icons.duckduckgo.com https://www.google.com",
-    "font-src 'self'",
+    "font-src 'self' data: https://fonts.gstatic.com",
     `connect-src ${conn.join(' ')}`,
     "frame-src 'self'",
     "object-src 'none'",

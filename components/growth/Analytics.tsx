@@ -31,7 +31,7 @@ export default function Analytics() {
   }, []);
   useEffect(() => { loadConn(); }, [loadConn]);
   async function load() { setBusy(true); setError(null); try { const r = await api<Report>('/api/google/report', { site, property: prop }); setRep(r); try { localStorage.setItem('kx_last_google_report', JSON.stringify(r)); } catch { /* private mode / quota: report still shows */ } } catch (e) { setError(e); } finally { setBusy(false); } }
-  async function disconnect() { await fetch('/api/google/disconnect', { method: 'POST' }); setConn(c => c && { ...c, connected: false }); setRep(null); toast('Google disconnected'); }
+  async function disconnect() { try { const r = await fetch('/api/google/disconnect', { method: 'POST' }); if (!r.ok) throw new Error(`Request failed (${r.status}).`); setConn(c => c && { ...c, connected: false }); setRep(null); toast('Google disconnected'); } catch { toast('Could not disconnect Google. Check your connection and try again.'); } }
   const s = rep?.search, a = rep?.analytics;
   const searches = rows(s?.queries); const days = rows(s?.daily);
   const metrics = Array.isArray(a?.metrics) ? a.metrics : []; const cur = Array.isArray(a?.current) ? a.current : []; const prev = Array.isArray(a?.previous) ? a.previous : [];

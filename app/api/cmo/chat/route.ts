@@ -8,6 +8,7 @@ import { webSearch } from '@/lib/search';
 import { hn, reddit, INTENT } from '@/lib/community';
 import { normalizeUrl, safeFetch } from '@/lib/site';
 import { discoverCompetitors, serverDeps } from '@/lib/competitors';
+import { appendSources, sourcesFromTool, type Source } from './sources';
 
 type Call = { name: string; args?: Record<string, unknown> };
 type Ctx = { name?: string; category?: string; domain?: string; brief?: string };
@@ -19,23 +20,27 @@ const TOOLS = `TOOLS you can call (live data; use them instead of guessing whene
 - read_site {"url": string} — fetch a page (title, description, headings, text excerpt)
 To call tools, return ONLY {"tool_calls":[{"name":..., "args":{...}}]} (max 3). After you get TOOL RESULTS, answer normally and cite URLs from them.`;
 const clip = (x: unknown, n = 3500) => JSON.stringify(x).slice(0, n);
-async function runTool(c: Call, brief: Ctx): Promise<string> {
+type ToolOut = { text: string; result?: unknown };
+async function runTool(c: Call, brief: Ctx): Promise<ToolOut> {
   const a = c.args ?? {}; const s = (k: string, n = 200) => str(a[k], n);
   try {
-    if (c.name === 'web_search') return clip(await webSearch(s('q') || brief.name || '', 8));
+    if (c.name === 'web_search') { const result = await webSearch(s('q') || brief.name || '', 8); return { text: clip(result), result }; }
     if (c.name === 'find_competitors') {
       const r = await discoverCompetitors({ name: s('name') || brief.name || '', category: s('category') || brief.category || '', domain: brief.domain || '', brief: brief.brief }, await serverDeps());
-      return clip({ source: r.source, verified: r.verified, checked: r.checked, checkedSites: r.candidates, note: r.note, competitors: r.competitors.map(x => ({ name: x.name, domain: x.domain, why: x.why, verified: x.verified })) }, 6000); }
+      const result = { source: r.source, verified: r.verified, checked: r.checked, checkedSites: r.candidates, note: r.note, competitors: r.competitors.map(x => ({ name: x.name, domain: x.domain, why: x.why, verified: x.verified })) };
+      return { text: clip(result, 6000), result }; }
     if (c.name === 'community_search') { const q = s('query') || brief.name || ''; const d = Math.min(365, Math.max(1, Number(a.days) || 30));
-      const [h, r] = await Promise.allSettled([hn(q, d), reddit(q, d)]); const t = [...(h.status === 'fulfilled' ? h.value : []), ...(r.status === 'fulfilled' ? r.value : [])].map(x => ({ src: x.community, title: x.title, url: x.url, intent: INTENT.test(`${x.title} ${x.text}`), at: x.createdAt.slice(0, 10) }));
-      return clip(t.sort((x, y) => Number(y.intent) - Number(x.intent)).slice(0, 20)); }
+      const [h, r] = await Promise.allSettled([hn(q, d), reddit(q, d)]); const result = [...(h.status === 'fulfilled' ? h.value : []), ...(r.status === 'fulfilled' ? r.value : [])].map(x => ({ src: x.community, title: x.title, url: x.url, intent: INTENT.test(`${x.title} ${x.text}`), at: x.createdAt.slice(0, 10) }));
+      const sorted = result.sort((x, y) => Number(y.intent) - Number(x.intent)).slice(0, 20);
+      return { text: clip(sorted), result: sorted }; }
     if (c.name === 'backlink_search') { const t = s('topic') || brief.category || brief.name || '';
-      const hits = (await Promise.all([`"${t}" "write for us"`, `${t} intitle:resources`, `best ${t} tools`, `${t} "submit your tool"`].map(q => webSearch(q, 6).catch(() => [])))).flat(); return clip(hits, 5000); }
+      const result = (await Promise.all([`"${t}" "write for us"`, `${t} intitle:resources`, `best ${t} tools`, `${t} "submit your tool"`].map(q => webSearch(q, 6).catch(() => [])))).flat(); return { text: clip(result, 5000), result }; }
     if (c.name === 'read_site') { const { res, url } = await safeFetch(normalizeUrl(s('url', 300)), 10000); const html = (await res.text()).slice(0, 800_000);
       const txt = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-      return clip({ url: url.toString(), status: res.status, title: html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim(), text: txt.slice(0, 2500) }); }
-    return `unknown tool ${c.name}`;
-  } catch (e) { return `error: ${e instanceof Error ? e.message : String(e)}`; }
+      const result = { url: url.toString(), status: res.status, title: html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim(), text: txt.slice(0, 2500) };
+      return { text: clip(result), result }; }
+    return { text: `unknown tool ${c.name}` };
+  } catch (e) { return { text: `error: ${e instanceof Error ? e.message : String(e)}` }; }
 }
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -64,16 +69,21 @@ Return strict JSON: {"reply": markdown string, "actions": [{"label": string, "ki
     if (/reddit|hacker ?news|\bhn\b|thread|communit|forum|where .*(customer|user)s?/i.test(last)) auto.push({ name: 'community_search', args: { query: bp.category || bp.name } });
     if (/backlink|guest post|link building|directories|listicle/i.test(last)) auto.push({ name: 'backlink_search', args: { topic: bp.category || bp.name } });
     if (/my (site|website|homepage|landing)/i.test(last) && str(pr.url, 300)) auto.push({ name: 'read_site', args: { url: str(pr.url, 300) } });
-    let content = '', model = ''; const used: { name: string; args?: unknown }[] = []; let extra = '';
+    let content = '', model = ''; const used: { name: string; args?: unknown }[] = []; const sources: Source[] = []; let extra = '';
     if (!auto.length) ({ content, model } = await ask(''));
     for (let round = 0; round < 2; round++) {
       let calls: Call[] = []; if (round === 0 && auto.length) calls = auto; else try { calls = (parseJson<{ tool_calls?: Call[] }>(content).tool_calls ?? []).filter(c => c && typeof c.name === 'string').slice(0, 3); } catch { break; }
       if (!calls.length) break;
       const out = await Promise.all(calls.map(c => runTool(c, bp))); used.push(...calls.map(c => ({ name: c.name, args: c.args })));
-      extra += `\n\nTOOL RESULTS (round ${round + 1}):\n${calls.map((c, i) => `${c.name} ${JSON.stringify(c.args ?? {})} =>\n${out[i]}`).join('\n\n')}\n\nNow ${round === 1 ? 'you MUST give the final answer JSON (no tool_calls)' : 'answer, or call more tools if truly needed'}.`;
+      calls.forEach((c, i) => sources.push(...sourcesFromTool(c.name, out[i].result)));
+      extra += `\n\nTOOL RESULTS (round ${round + 1}):\n${calls.map((c, i) => `${c.name} ${JSON.stringify(c.args ?? {})} =>\n${out[i].text}`).join('\n\n')}\n\nNow ${round === 1 ? 'you MUST give the final answer JSON (no tool_calls)' : 'answer, or call more tools if truly needed'}.`;
       ({ content, model } = await ask(extra));
     }
-    const r = parseJson<{ reply?: string; tool_calls?: unknown }>(content); if (!r.reply) r.reply = 'I gathered the data but could not summarise it. Please ask again.'; delete r.tool_calls;
-    return NextResponse.json({ ...r, tools: used, model });
+    const r = parseJson<{ reply?: unknown; tool_calls?: unknown }>(content);
+    const reply = (typeof r.reply === 'string' ? r.reply : '').trim() || 'I gathered the data but could not summarise it. Please ask again.';
+    // Ground answers: if the model forgot citations, append the tool URLs deterministically (replies already citing 2+ URLs stay untouched).
+    const grounded = sources.length ? appendSources(reply, sources, bp.domain) : reply;
+    delete r.tool_calls;
+    return NextResponse.json({ ...r, reply: grounded, tools: used, model });
   } catch (e) { await refund(actor, 'chat'); const err = e instanceof AiError ? e : new AiError(String(e)); return fail(err.status, err.message, err.status === 503 ? ['AI_API_KEY'] : undefined); }
 }
