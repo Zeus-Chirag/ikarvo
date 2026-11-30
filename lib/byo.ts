@@ -99,6 +99,24 @@ export const BYO: Record<string, ByoProvider> = {
     f('REPLICATE_API_TOKEN', 'Replicate token', { secret: true, optional: true }),
     f('FAL_KEY', 'fal key', { secret: true, optional: true }),
   ] },
+  linkedin: { id: 'linkedin', label: 'LinkedIn', note: 'Paste a member access token (w_member_social) and your author URN.', fields: [
+    f('LINKEDIN_ACCESS_TOKEN', 'Access token', { secret: true }),
+    f('LINKEDIN_AUTHOR_URN', 'Author URN', { hint: 'urn:li:person:abc123' }),
+  ] },
+  facebook: { id: 'facebook', label: 'Facebook Page', note: 'A long-lived Page access token posts to the page directly.', fields: [
+    f('FACEBOOK_PAGE_ID', 'Page id'),
+    f('FACEBOOK_PAGE_TOKEN', 'Page access token', { secret: true }),
+  ] },
+  instagram: { id: 'instagram', label: 'Instagram', note: 'Instagram publishes through the linked Facebook Page token.', fields: [
+    f('INSTAGRAM_USER_ID', 'Instagram user id'),
+    f('FACEBOOK_PAGE_TOKEN', 'Page access token', { secret: true }),
+  ] },
+  tiktok: { id: 'tiktok', label: 'TikTok', note: 'A raw access token works for about 24h; add the refresh trio to auto-renew (client key, secret, refresh token).', fields: [
+    f('TIKTOK_ACCESS_TOKEN', 'Access token', { secret: true }),
+    f('TIKTOK_CLIENT_KEY', 'Client key', { optional: true }),
+    f('TIKTOK_CLIENT_SECRET', 'Client secret', { secret: true, optional: true }),
+    f('TIKTOK_REFRESH_TOKEN', 'Refresh token', { secret: true, optional: true }),
+  ] },
   search: { id: 'search', label: 'Web search (backlink finder)', note: 'Either search API raises the quota above the keyless public fallback.', atLeastOne: true, fields: [
     f('SERPER_API_KEY', 'Serper API key', { secret: true, optional: true }),
     f('BRAVE_SEARCH_API_KEY', 'Brave Search API key', { secret: true, optional: true }),
