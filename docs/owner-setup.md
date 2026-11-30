@@ -68,6 +68,22 @@ One set of keys per CMS; the row shows them click-to-copy. WordPress needs `WORD
 - Telegram / WhatsApp alerts: `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`, `WHATSAPP_TOKEN` + `WHATSAPP_PHONE_ID`.
 - Vercel account linking: `VERCEL_CLIENT_ID`, `VERCEL_CLIENT_SECRET` (or let users paste a token).
 
+
+## Where this deployment stands (verified 2026-11-30)
+
+| Pillar | State |
+|---|---|
+| AI CMO / ASMO | Live — Inception `mercury-3` (fallbacks `mercury-2`, `mercury-coder-small`), hourly quota + friendly 429, 10 agents, artifacts survive reload. |
+| Marketing | Live — strategy, crawl, competitors, AI visibility, Reddit/HN radar, articles, social calendar, backlinks (51 opportunities from live search), 28-day Search Console + GA4 Analytics with real data, weekly report. |
+| Integrations | Live — GitHub (@Zeus-Chirag) and Vercel connected via BYO tokens; **Google Search Console + GA4 connected end-to-end** (app credentials saved in-app, sealed in `settings`; connection sealed there too). Build Studio Push/Deploy gate on the real connections. |
+| Billing | Code-complete, **needs** `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID`, `STRIPE_WEBHOOK_SECRET`. |
+| Scheduler | Code-complete, **needs** `SCHEDULER_OWNER_USER_ID` (the owner's Supabase user id) to run `/api/cron/publish`. |
+| Meta (ads + pages) | Code-complete, **needs** `META_APP_ID`, `META_APP_SECRET` (owner creates the Meta app; the in-app owner form can store them sealed too). |
+
+Quality gate: `/tmp/qa2/run.mjs` — 22 checks across Integrations, AI CMO, Marketing and regressions (429 copy, artifact persistence, 390px overflow, zero console errors). Last full run: **22 passed, 0 failed**. Run `node /tmp/reset-quota.mjs` before a run that spends AI credits.
+
+Do not set `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` in Vercel: the owner-saved values win and env copies only add rotation risk.
+
 ## Verify after adding keys
 
 ```
