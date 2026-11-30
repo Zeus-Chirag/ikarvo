@@ -1,6 +1,6 @@
 import 'server-only';
 import { createHmac } from 'node:crypto';
-import { envValue as v } from '@/lib/env';
+import { cred as v } from '@/lib/byo';
 import { mdToHtml } from '@/lib/markdown';
 import { tiktokToken, tiktokKeys, xAuthHeader, xMode } from '@/lib/tokens';
 import { RETRY_CAP, QUEUE_STATUSES } from '@/lib/queue';

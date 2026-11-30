@@ -4,6 +4,7 @@ import { envValue } from '@/lib/env';
 import { publisherStatus } from '@/lib/publishers';
 import { QUEUE_STATUSES, summarize, type QueueRow } from '@/lib/queue';
 import { adminClient } from '@/lib/supabase/admin';
+import { withActorCreds } from '@/lib/byo';
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
@@ -14,8 +15,9 @@ export const runtime = 'nodejs';
  * local preview actor) so one user never sees another's scheduled posts.
  */
 export async function GET() {
-  const base = publisherStatus();
   const actor = await requireActor();
+  // Resolve this actor's BYO credentials first so the composer's "configured" flags match a real publish.
+  const base = await withActorCreds(actor instanceof NextResponse ? null : actor, async () => publisherStatus());
   if (actor instanceof NextResponse) return NextResponse.json({ ...base, queue: { configured: false, missing: ['SCHEDULER_OWNER_USER_ID', 'SUPABASE_SERVICE_ROLE_KEY'], posts: [], statuses: QUEUE_STATUSES } });
 
   const owner = envValue('SCHEDULER_OWNER_USER_ID');

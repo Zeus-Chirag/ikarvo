@@ -3,6 +3,7 @@ import { requireActor } from '@/lib/auth';
 import { readJson, str } from '@/lib/http';
 import { attemptCms } from '@/lib/publishers';
 import { guard } from '@/lib/ratelimit';
+import { withActorCreds } from '@/lib/byo';
 export const runtime = 'nodejs';
 
 /**
@@ -16,11 +17,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ target:
   const limited = guard(req, 30, 60_000);
   if (limited) return NextResponse.json({ ok: false, code: 'rate_limited', error: 'Too many publishing attempts. Try again in a moment.' }, { status: limited.status, headers: limited.headers });
   const b = await readJson(req);
-  const out = await attemptCms((await params).target, {
+  const target = (await params).target;
+  const out = await withActorCreds(actor, () => attemptCms(target, {
     title: str(b?.title, 300),
     markdown: str(b?.markdown, 200000),
     slug: str(b?.slug, 120) || undefined,
     excerpt: str(b?.excerpt, 300) || undefined,
-  });
+  }));
   return NextResponse.json(out.body, { status: out.status });
 }

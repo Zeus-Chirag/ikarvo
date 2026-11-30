@@ -9,12 +9,17 @@ import { DEFAULT_ASK, SETUP_PRIORITY, setupOf, type Setup } from '@/lib/setup';
 type F = { ok: boolean; label: string; missing: string[]; note?: string };
 type M = { label: string; missing: string[] };
 type Check = { provider: string; ok: boolean; account: string | null; detail: string; ms: number; missing?: string[]; notConnected?: boolean; upstreamStatus?: number };
+type AppProv = { provider: 'google' | 'meta' | 'vercel'; label: string; redirectUri: string; console: string; note: string; stored: boolean; configured: boolean; missing: string[] };
+type AppState = { owner: boolean; claimable: boolean; ownerEmail: string | null; storage: boolean; providers: AppProv[] };
+type ByoFieldMeta = { name: string; label: string; secret: boolean; url: boolean; optional: boolean; hint?: string };
+type ByoSchema = { id: string; label: string; note: string; atLeastOne: boolean; fields: ByoFieldMeta[] };
 type S = {
   preview: boolean; features: Record<string, F>; warn: Record<string, string>;
   connections: { github: { configured: boolean; connected: boolean; login: string | null }; vercel: { configured: boolean; connected: boolean; source: string | null }; google: { configured: boolean; connected: boolean; youtube: boolean; error?: string } };
   publishers: { social: Record<string, M & { ok: boolean }>; cms: Record<string, M & { ok: boolean }> };
   notify: Record<string, M>; video: Record<string, M>; avatar: Record<string, M>; tts: Record<string, M>; pagespeed: { keyed: boolean };
-  setup: { missing: Record<string, string[]>; hints: Record<string, string>; checks: Record<string, Check>; testable: string[]; configured: Record<string, boolean> };
+  setup: { missing: Record<string, string[]>; hints: Record<string, string>; checks: Record<string, Check>; testable: string[]; configured: Record<string, boolean>;
+    app: AppState; byo: { saved: string[]; supported: string[]; schema: Record<string, ByoSchema> } };
 };
 type PillState = 'connected' | 'configured' | 'needs_keys';
 type Row = {
@@ -53,6 +58,104 @@ const checklistText = (st: Setup) => [
   `Cost: ${st.tier}`, '',
   `Who can add them: ${st.ask ?? DEFAULT_ASK}`,
 ].join('\n');
+
+/**
+ * Owner-level OAuth app credentials (Google / Meta / Vercel). Saving them here configures the
+ * Connect button immediately — no environment change and no redeploy. Non-owners are told who
+ * can change them instead of being shown a dead form.
+ */
+function AppCredForm({ p, state, onDone }: { p: AppProv; state: AppState; onDone: () => void }) {
+  const { toast } = useWs();
+  const [v, setV] = useState<Record<string, string>>({ clientId: '', clientSecret: '', slug: '' });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [copied, setCopied] = useState(false);
+  if (!state.owner) return <div style={{ display: 'grid', gap: 6, minWidth: 0 }}>
+    <b className="small">App credentials</b>
+    <p className="small muted"><Icon name="lock" size={12} /> {state.claimable ? 'Sign in to be the workspace owner and add these credentials.' : `App credentials for this workspace are managed by ${state.ownerEmail ?? 'the workspace owner'}. Ask them to add them from Integrations — no environment change is needed.`}</p>
+  </div>;
+  const save = async () => {
+    setBusy(true); setErr('');
+    try {
+      await api('/api/integrations/app-credentials', { provider: p.provider, clientId: v.clientId, clientSecret: v.clientSecret, slug: v.slug });
+      toast(`${p.label.split(' (')[0]} app credentials saved`); setV({ clientId: '', clientSecret: '', slug: '' }); onDone();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true); setErr('');
+    try {
+      const r = await fetch(`/api/integrations/app-credentials?provider=${encodeURIComponent(p.provider)}`, { method: 'DELETE' });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d?.error || `Request failed (${r.status}).`);
+      toast('Stored app credentials removed'); onDone();
+    }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  };
+  const copyUri = async () => {
+    try { await navigator.clipboard.writeText(p.redirectUri); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { setErr('Copy failed — select the redirect URI manually.'); }
+  };
+  return <div style={{ display: 'grid', gap: 8, minWidth: 0 }}>
+    <b className="small">App credentials (no redeploy)</b>
+    <p className="small muted">{p.note}</p>
+    <p className="small muted" style={{ overflowWrap: 'anywhere' }}>Redirect URI to paste into the provider console: <code>{p.redirectUri}</code>{' '}
+      <button type="button" className="btn ghost sm" onClick={copyUri}>{copied ? 'Copied' : 'Copy'}</button></p>
+    {p.configured
+      ? <p className="small muted"><Icon name="check" size={11} /> Configured{p.stored ? ' · saved in this workspace' : ' · from deployment env'}{p.missing.length ? ` · still missing ${p.missing.join(', ')}` : ''}</p>
+      : <p className="small warn-text">⚠ Missing {p.missing.join(', ') || 'credentials'}.</p>}
+    <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', minWidth: 0 }}>
+      <label className="label">Client ID<input className="input" autoComplete="off" value={v.clientId} onChange={e => setV({ ...v, clientId: e.target.value })} /></label>
+      <label className="label">Client secret<input className="input" type="password" autoComplete="off" value={v.clientSecret} onChange={e => setV({ ...v, clientSecret: e.target.value })} /></label>
+      {p.provider === 'vercel' && <label className="label">Integration slug<input className="input" autoComplete="off" placeholder="my-ikarvo-integration" value={v.slug} onChange={e => setV({ ...v, slug: e.target.value })} /></label>}
+    </div>
+    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <button type="button" className="btn sm" disabled={busy || !v.clientId.trim() || !v.clientSecret.trim() || (p.provider === 'vercel' && !v.slug.trim())} onClick={save}>{busy ? 'Saving…' : 'Save app credentials'}</button>
+      {p.stored && <button type="button" className="btn ghost sm" disabled={busy} onClick={remove}>Remove stored credentials</button>}
+      <a className="btn ghost sm" href={p.console} target="_blank" rel="noreferrer">Open console</a>
+    </div>
+    {err && <p className="small warn-text">⚠ {err}</p>}
+  </div>;
+}
+
+/** Per-workspace "bring your own" credentials for token-based providers. Saved values are sealed and never echoed. */
+function ByoForm({ id, schema, saved, onDone }: { id: string; schema: ByoSchema; saved: boolean; onDone: () => void }) {
+  const { toast } = useWs();
+  const [v, setV] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      await api('/api/integrations/credentials', { provider: id, fields: v });
+      const chk = await api<Check>('/api/integrations/test', { provider: id });
+      if (chk.ok) { setMsg({ ok: true, text: `Connected: ${chk.account ?? 'verified'}` }); toast(`${schema.label}: ${chk.account ?? 'verified'}`); }
+      else setMsg({ ok: false, text: chk.detail || 'Credentials saved, but the connection test failed.' });
+      setV({}); onDone();
+    } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await fetch(`/api/integrations/credentials?provider=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d?.error || `Request failed (${r.status}).`);
+      toast('Your own connection removed'); onDone();
+    }
+    catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(false); }
+  };
+  return <div style={{ display: 'grid', gap: 8, borderTop: '1px dashed var(--line)', paddingTop: 10, minWidth: 0 }}>
+    <b className="small">Use your own connection</b>
+    <p className="small muted">{schema.note} Stored sealed for this workspace; deployment keys still work as a fallback.</p>
+    <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', minWidth: 0 }}>
+      {schema.fields.map(f => <label key={f.name} className="label">{f.label}{f.optional ? ' (optional)' : ''}
+        <input className="input" type={f.secret ? 'password' : 'text'} autoComplete="off" placeholder={f.hint ?? ''} value={v[f.name] ?? ''} onChange={e => setV({ ...v, [f.name]: e.target.value })} />
+      </label>)}
+    </div>
+    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <button type="button" className="btn sm" disabled={busy} onClick={save}>{busy ? 'Saving & testing…' : 'Save & test'}</button>
+      {saved && <button type="button" className="btn ghost sm" disabled={busy} onClick={remove}>Remove</button>}
+      {saved && <span className="small muted"><Icon name="check" size={11} /> Your own credentials are saved</span>}
+    </div>
+    {msg && <p className={`small ${msg.ok ? '' : 'warn-text'}`}>{msg.ok ? '✓ ' : '⚠ '}{msg.text}</p>}
+  </div>;
+}
 
 export default function Integrations() {
   const { toast } = useWs();
@@ -147,6 +250,10 @@ export default function Integrations() {
     what: k === 'telegram' ? 'Bot API sendMessage to your chat: daily digest + test.' : 'Cloud API text message (24h customer-service window applies; use a template outside it).',
     extra: !miss(`notify:${k}`).length ? ghost(k, 'Send test', () => sendTest(k)) : null }));
 
+  for (const id of s.setup.byo.saved) {
+    const r = Object.values(rows).find(x => provOf(x.id) === id && !x.hint);
+    if (r) r.hint = 'Using your own saved connection';
+  }
   const allRows = Object.values(rows);
   const pillFor = (r: Row) => pillOf(r, checkFor(r.id));
   const connectedRows = allRows.filter(r => pillFor(r).state === 'connected');
@@ -158,6 +265,9 @@ export default function Integrations() {
   const rowView = (r: Row) => {
     const st = setupOf(r.id);
     const provider = provOf(r.id);
+    const appP = s.setup.app.providers.find(x => x.provider === provider);
+    const byo = s.setup.byo.schema[provider];
+    const byoSaved = s.setup.byo.saved.includes(provider);
     const check = checkFor(r.id);
     const pill = pillFor(r);
     const isOpen = !!open[r.id];
@@ -183,6 +293,7 @@ export default function Integrations() {
       <div><span className={`pill ${pill.cls}`}><i />{pill.label}</span></div>
       <div className="int-act">
         {r.configure}
+        {byo && !isOpen && pill.state !== 'connected' && <button type="button" className="btn ghost sm" onClick={() => setOpen(o => ({ ...o, [r.id]: true }))}><Icon name="lock" size={12} /> Use your own</button>}
         {canTest && <button type="button" className="btn ghost sm" disabled={busy === provider} onClick={() => runTest(r)}><Icon name="bolt" size={12} /> {busy === provider ? 'Testing…' : 'Test'}</button>}
         {r.extra}
       </div>
@@ -196,9 +307,13 @@ export default function Integrations() {
           {canTest && <button type="button" className="btn ghost sm" disabled={busy === provider} onClick={() => runTest(r)}><Icon name="bolt" size={12} /> Test connection</button>}
           <a className="btn ghost sm" href={st.console} target="_blank" rel="noreferrer"><Icon name="arrow" size={12} /> Open console</a>
         </div>
-        {!!(r.missing ?? []).length && <p className="small muted">Add the variables above in Vercel → Settings → Environment Variables, then redeploy. This page re-checks on load.</p>}
+        {!!(r.missing ?? []).length && !appP && !byo && <p className="small muted">Add the variables above in Vercel → Settings → Environment Variables, then redeploy. This page re-checks on load.</p>}
+        {appP && <AppCredForm p={appP} state={s.setup.app} onDone={load} />}
+        {byo && <ByoForm id={provider} schema={byo} saved={byoSaved} onDone={load} />}
+        {!!(r.missing ?? []).length && (appP || byo) && <p className="small muted">You can add the variables above in the deployment env (Vercel → Settings → Environment Variables, then redeploy) or save them here for this workspace without a redeploy.</p>}
       </div>}
     </div>;
+
   };
 
   const section = (title: string, ids: string[], sub?: string) => {
@@ -235,6 +350,11 @@ export default function Integrations() {
     {section('Build & deploy', ['github', 'vercel'])}
     {section('AI & billing', ['ai', 'stripe'])}
     {section('Analytics & research', ['google', 'youtubeUpload', 'pagespeed', 'grounded', 'search', 'youtubeSearch', 'xsearch', 'reddit'])}
+    {(() => {
+      const mp = s.setup.app.providers.find(x => x.provider === 'meta'); if (!mp) return null;
+      return <section className="int-sec"><div className="int-head"><h2 className="h2">Meta app credentials</h2><p className="small muted">Facebook Login needs an app id and secret before “Connect Meta Ads” can start.</p></div>
+        <div className="int-rows" style={{ padding: '14px 18px' }}><AppCredForm p={mp} state={s.setup.app} onDone={load} /></div></section>;
+    })()}
     <MetaConnect />
     {section('Ad production', ['media', 'avatar:heygen', 'avatar:synthesia', 'avatar:creatify', 'avatar:did', 'avatar:omnihuman', 'avatar:latentsync', 'avatar:sadtalker', 'tts:gemini', 'tts:elevenlabs', 'tts:openai'], 'Used by Ad Studio → UGC ads')}
     {section('Ad delivery', ['video:meta_page', 'video:meta_ads', 'video:tiktok', 'video:youtube'], 'Uploads the exported file itself; no public URL needed')}

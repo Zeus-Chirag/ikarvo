@@ -12,7 +12,9 @@ import { MUSIC, musicMissing, type MusicProvider } from '@/lib/music';
 import { xMode } from '@/lib/tokens';
 import { searchSource } from '@/lib/search';
 import { sanitize } from '@/lib/publicStatus';
-import { requireActor } from '@/lib/auth';
+import { requireActor, type Actor } from '@/lib/auth';
+import { appCredsMissing, appCredsState } from '@/lib/appcreds';
+import { byoState, withActorCreds } from '@/lib/byo';
 export const dynamic = 'force-dynamic'; export const runtime = 'nodejs'; export const maxDuration = 30;
 
 /**
@@ -25,9 +27,25 @@ export const dynamic = 'force-dynamic'; export const runtime = 'nodejs'; export 
  * honest states: Connected (proven just now), Configured (keys present, press
  * Test) or Needs keys (exact names + console link).
  */
-export async function GET() {
+export async function GET(req: Request) {
   const actor = await requireActor(); if (actor instanceof NextResponse) return actor;
+  // BYO credentials are loaded once for this request; every publisher/notify/verify helper
+  // below resolves through `cred()` so the status matches what a publish would really use.
+  return withActorCreds(actor, () => build(actor, new URL(req.url).origin));
+}
+
+async function build(actor: Actor, origin: string) {
   const f = featureStatus();
+  // App credentials saved in the app (owner form) configure OAuth without env vars: re-derive
+  // the env-only verdict so the rows don't say "needs keys" when the owner already pasted them.
+  const [gMiss, mMiss, vMiss] = await Promise.all([
+    appCredsMissing(['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'SESSION_SECRET']),
+    appCredsMissing(['META_APP_ID', 'META_APP_SECRET', 'SESSION_SECRET']),
+    appCredsMissing(['VERCEL_CLIENT_ID', 'VERCEL_CLIENT_SECRET', 'VERCEL_INTEGRATION_SLUG', 'SESSION_SECRET']),
+  ]);
+  f.google = { ...f.google, ok: gMiss.length === 0, missing: gMiss };
+  f.meta = { ...f.meta, ok: mMiss.length === 0, missing: mMiss };
+  f.vercel = { ...f.vercel, ok: vMiss.length === 0, missing: vMiss };
   const gh = f.github.ok ? await githubSession().catch(() => null) : null;
   const vc = f.vercel.ok ? await vercelSession().catch(() => null) : null;
 
@@ -108,6 +126,10 @@ export async function GET() {
       testable: TESTABLE,
       /** Where a key is created. Public links only; no secrets. */
       configured: Object.fromEntries(Object.entries(missing).map(([id, m]) => [id, m.length === 0])),
+      /** Owner-level OAuth app credentials (Google/Meta/Vercel): flags + redirect URIs, never values. */
+      app: await appCredsState(actor, origin),
+      /** Per-workspace BYO credentials: which providers this actor already saved. */
+      byo: await byoState(actor),
     },
   });
 }

@@ -3,6 +3,7 @@ import { requireActor } from '@/lib/auth';
 import { readJson, str } from '@/lib/http';
 import { attemptSocial } from '@/lib/publishers';
 import { guard } from '@/lib/ratelimit';
+import { withActorCreds } from '@/lib/byo';
 export const runtime = 'nodejs';
 
 /**
@@ -19,6 +20,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ channel
   if (limited) return NextResponse.json({ ok: false, code: 'rate_limited', error: 'Too many publishing attempts. Try again in a moment.' }, { status: limited.status, headers: limited.headers });
   const channel = (await params).channel;
   const b = await readJson(req);
-  const out = await attemptSocial(channel, { text: str(b?.text, 5000), mediaUrl: str(b?.mediaUrl, 1000) || undefined, title: str(b?.title, 300) || undefined });
+  const out = await withActorCreds(actor, () => attemptSocial(channel, { text: str(b?.text, 5000), mediaUrl: str(b?.mediaUrl, 1000) || undefined, title: str(b?.title, 300) || undefined }));
   return NextResponse.json(out.body, { status: out.status });
 }

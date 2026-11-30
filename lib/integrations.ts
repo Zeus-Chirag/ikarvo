@@ -1,7 +1,7 @@
 import 'server-only';
 import { createHmac } from 'node:crypto';
 import { unseal } from '@/lib/seal';
-import { envValue } from '@/lib/env';
+import { cred as envValue } from '@/lib/byo';
 import { connValue } from '@/lib/conn';
 import { googleAccess, googleScopes, YOUTUBE_SCOPE } from '@/lib/google';
 import { graph, loadConn } from '@/lib/meta';
@@ -18,7 +18,7 @@ export async function vercelSession(): Promise<VercelSession | null> {
   let s: VercelSession | null = null;
   try { s = unseal<VercelSession>(await connValue('kx_vc')); } catch { s = null; }
   if (s) return s;
-  const t = process.env.PREVIEW_MODE === '1' ? envValue('VERCEL_TOKEN') : '';
+  const t = envValue('VERCEL_TOKEN');
   return t ? { token: t, teamId: envValue('VERCEL_TEAM_ID') || null, source: 'env' } : null;
 }
 export const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 90) || 'ikarvo-app';
