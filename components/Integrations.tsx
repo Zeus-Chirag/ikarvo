@@ -41,9 +41,9 @@ const ago = (ts: number) => {
   return `${Math.round(h / 24)}d ago`;
 };
 
-function pillOf(r: Row, check?: Check): { state: PillState; label: string; cls: string } {
+function pillOf(r: Row, check?: Check, owner = false): { state: PillState; label: string; cls: string } {
   if (check?.ok) return { state: 'connected', label: 'Connected', cls: 'on' };
-  if ((r.missing ?? []).length) return { state: 'needs_keys', label: 'Needs keys', cls: 'off' };
+  if ((r.missing ?? []).length) return { state: 'needs_keys', label: owner ? 'Needs setup' : 'Not enabled', cls: 'off' };
   // A configured provider whose credential exists is not green until a call proves it.
   return { state: 'configured', label: r.connected === false ? 'Configured' : 'Configured', cls: 'warn' };
 }
@@ -255,7 +255,8 @@ export default function Integrations() {
     if (r) r.hint = 'Using your own saved connection';
   }
   const allRows = Object.values(rows);
-  const pillFor = (r: Row) => pillOf(r, checkFor(r.id));
+  const pillFor = (r: Row) => pillOf(r, checkFor(r.id), s.setup.app.owner);
+  const owner = s.setup.app.owner;
   const connectedRows = allRows.filter(r => pillFor(r).state === 'connected');
   const needKeys = allRows.filter(r => pillFor(r).state === 'needs_keys');
   const next = SETUP_PRIORITY.map(id => rows[id]).find(r => r && pillFor(r).state !== 'connected') ?? allRows.find(r => pillFor(r).state !== 'connected');
@@ -279,14 +280,12 @@ export default function Integrations() {
         <b>{r.name}</b>
         <p className="small muted">{r.what}</p>
         {r.hint && <p className="small muted">{r.hint}</p>}
-        {!!(r.missing ?? []).length && st && <div className="envs">
-          {(r.missing ?? []).map(k => <button key={k} type="button" className="chip" style={{ cursor: 'pointer' }} title={`Copy ${k}`} onClick={() => copy(k, k)}>{copied === k ? '✓ ' : ''}{k}</button>)}
-          <a className="chip" href={st.console} target="_blank" rel="noreferrer" title={st.consoleLabel} style={{ textDecoration: 'none' }}><Icon name="doc" size={11} /> Open console</a>
-        </div>}
+        {!owner && !(r.missing ?? []).length && !r.connected && <p className="small muted"><Icon name="lock" size={11} /> Not enabled in this workspace yet. Press Connect to authorize it.</p>}
+        {!owner && !!(r.missing ?? []).length && <p className="small muted"><Icon name="lock" size={11} /> Not enabled in this workspace yet. Ask the workspace owner to switch it on — you will not have to paste any keys.</p>}
         {!!failure && <p className="small warn-text">⚠ {failure}</p>}
         {!!r.warn && <p className="small warn-text">⚠ {r.warn}</p>}
         {live && <p className="small muted"><Icon name="check" size={11} /> Verified {live.at ? ago(live.at) : 'just now'} · {live.account ?? 'connected'}{live.detail ? ` · ${live.detail}` : ''}</p>}
-        {st && <button type="button" className="btn ghost sm" style={{ marginTop: 8 }} aria-expanded={isOpen} onClick={() => setOpen(o => ({ ...o, [r.id]: !o[r.id] }))}>
+        {st && owner && <button type="button" className="btn ghost sm" style={{ marginTop: 8 }} aria-expanded={isOpen} onClick={() => setOpen(o => ({ ...o, [r.id]: !o[r.id] }))}>
           <Icon name="settings" size={12} /> {isOpen ? 'Hide setup' : (r.missing ?? []).length ? 'How to enable' : 'Setup & test history'}
         </button>}
       </div>
@@ -298,19 +297,19 @@ export default function Integrations() {
         {r.extra}
       </div>
       {isOpen && st && <div style={{ gridColumn: '1 / -1', borderTop: '1px dashed var(--line)', paddingTop: 12, display: 'grid', gap: 8, minWidth: 0 }}>
-        <p className="small muted">{st.consoleLabel} · {st.tier}</p>
-        <ol className="small" style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>{st.steps.map((x, i) => <li key={i}>{x}</li>)}</ol>
-        <div className="envs">{st.env.map(k => <code key={k}>{k}</code>)}</div>
-        <p className="small muted"><Icon name="users" size={11} /> {st.ask ?? DEFAULT_ASK}</p>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        {owner && <p className="small muted">{st.consoleLabel} · {st.tier}</p>}
+        {owner && <ol className="small" style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>{st.steps.map((x, i) => <li key={i}>{x}</li>)}</ol>}
+        {owner && <div className="envs">{st.env.map(k => <code key={k}>{k}</code>)}</div>}
+        {owner && <p className="small muted"><Icon name="users" size={11} /> {st.ask ?? DEFAULT_ASK}</p>}
+        {owner && <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <button type="button" className="btn ghost sm" onClick={() => copy(`checklist:${r.id}`, checklistText(st))}><Icon name={copied === `checklist:${r.id}` ? 'check' : 'copy'} size={12} /> {copied === `checklist:${r.id}` ? 'Copied' : 'Copy checklist'}</button>
           {canTest && <button type="button" className="btn ghost sm" disabled={busy === provider} onClick={() => runTest(r)}><Icon name="bolt" size={12} /> Test connection</button>}
           <a className="btn ghost sm" href={st.console} target="_blank" rel="noreferrer"><Icon name="arrow" size={12} /> Open console</a>
-        </div>
-        {!!(r.missing ?? []).length && !appP && !byo && <p className="small muted">Add the variables above in Vercel → Settings → Environment Variables, then redeploy. This page re-checks on load.</p>}
+        </div>}
+        {owner && !!(r.missing ?? []).length && !appP && !byo && <p className="small muted">Add the variables above in Vercel → Settings → Environment Variables, then redeploy. This page re-checks on load.</p>}
         {appP && <AppCredForm p={appP} state={s.setup.app} onDone={load} />}
         {byo && <ByoForm id={provider} schema={byo} saved={byoSaved} onDone={load} />}
-        {!!(r.missing ?? []).length && (appP || byo) && <p className="small muted">You can add the variables above in the deployment env (Vercel → Settings → Environment Variables, then redeploy) or save them here for this workspace without a redeploy.</p>}
+        {owner && !!(r.missing ?? []).length && (appP || byo) && <p className="small muted">You can add the variables above in the deployment env (Vercel → Settings → Environment Variables, then redeploy) or save them here for this workspace without a redeploy.</p>}
       </div>}
     </div>;
 
@@ -326,7 +325,7 @@ export default function Integrations() {
 
   return <div className="page integ-page">
     <header className="page-head"><div><span className="kicker">Connections</span><h1>Integrations</h1>
-      <p>Every row is in one of three states: <b>Connected</b> (a live call just proved it, with the account label), <b>Configured</b> (keys are present, press Test to prove it), or <b>Needs keys</b> (the exact variables are listed with a console link and a copyable checklist).</p></div>
+      <p>{owner ? 'One-time setup, then everyone just presses Connect: this page shows Connected (a live call proved it), Needs setup (owner action), and Configured. Users never paste keys — open a row to register the app for the whole workspace.' : 'Connect the accounts you already use. Every row shows Connected once a live call proves it; rows marked Not enabled are switched on by your workspace owner, and you will never have to paste keys for those.'}</p></div>
       <div className="row"><span className="chip">{connectedRows.length}/{allRows.length} connected</span><button className="btn sm" onClick={() => { setS(null); load(); }}><Icon name="refresh" />Re-check</button></div></header>
     <ErrorNote error={error} onClose={() => setError(null)} />
 
