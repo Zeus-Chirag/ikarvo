@@ -11,6 +11,8 @@ export type Home = { url: string; status: number; title: string; description: st
 export type Candidate = { domain: string; hits: number; titles: string[]; snippets: string[] };
 export type Verified = Candidate & { home: Home; name: string };
 export type Competitor = { name: string; domain: string; why: string; verified: boolean };
+/** One model judgement: fit 0-3 (3 = same buyer + same job) plus the one-line reason. */
+export type Ranked = { domain: string; name: string; why: string; fit: number };
 export type Source = 'live search' | 'model';
 export type Result = {
   competitors: Competitor[];
@@ -105,14 +107,50 @@ export function harvestCandidates(hits: Hit[], selfDomain = '', limit = 24): Can
   }
   return [...byDomain.values()].sort((a, b) => b.hits - a.hits || a.domain.localeCompare(b.domain)).slice(0, limit);
 }
-/** Search variants that surface "alternatives", competitors and category tools for any product. */
-export function searchQueries(name: string, category = ''): string[] {
-  const n = clip(name, 80), c = clip(category, 80);
-  if (!n) return [];
-  const qs = [`${n} alternatives`, `${n} competitors`, `software like ${n}`, c ? `best ${c} tools` : `${n} similar software`, c ? `${c} software` : `${n} comparison`];
-  return [...new Set(qs)];
+const STOP = new Set(['and', 'the', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'their', 'our', 'a', 'an', 'of', 'to', 'in', 'on', 'or', 'by', 'is', 'are', 'be', 'it', 'its', 'we', 'you', 'they', 'best', 'top', 'using', 'use']);
+/** Split a category/description string into 1-2 niche phrases (e.g. "AI app builder and AI CMO for solo founders" -> "ai app builder", "ai cmo"). */
+function nicheParts(raw: string, max = 2): string[] {
+  return clip(raw, 240).split(/\s*(?:,|\/|\||\+|&|\band\b|\bfor\b\s+\w+\s+founders?)\s*/i)
+    .map(part => part.toLowerCase().split(/[^a-z0-9+]+/).filter(t => t.length > 1 && !STOP.has(t)).slice(0, 5).join(' '))
+    .filter(p => p.length >= 3 && p.split(' ').length >= 2)
+    .slice(0, max);
 }
-/** Pull 4-8 ranked direct competitors out of the model answer. Domains it hallucinates are dropped. */
+/** Search variants that target both the brand name and the product's niche (not just brand words). */
+export function searchQueries(name: string, category = '', description = ''): string[] {
+  const n = clip(name, 80);
+  if (!n) return [];
+  const parts = nicheParts(category).concat(nicheParts(description, 1).filter(p => !nicheParts(category).includes(p))).slice(0, 2);
+  const qs = [`${n} alternatives`, `${n} competitors`, `software like ${n}`];
+  // Interleave the niche halves so both are represented before the 6-query cap.
+  const per = parts.map(p => [`${p} software`, `best ${p} tools`]);
+  for (let i = 0; i < Math.max(0, ...per.map(x => x.length)); i++) for (const x of per) if (x[i]) qs.push(x[i]);
+  for (const p of parts) qs.push(`${p} alternatives`);
+  if (!parts.length) qs.push(`${n} similar software`, `${n} comparison`);
+  return [...new Set(qs)].slice(0, 6);
+}
+/** Pull ranked direct competitors out of the model answer (fit optional; hallucinated domains are dropped). */
+export function parseRankedCompetitors(text: string): { ok: boolean; items: Ranked[] } {
+  let raw = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return { ok: false, items: [] };
+  raw = raw.slice(start, end + 1);
+  let data: Record<string, unknown>;
+  try { data = JSON.parse(raw) as Record<string, unknown>; } catch { return { ok: false, items: [] }; }
+  const arr = Array.isArray(data) ? data : data.competitors;
+  if (!Array.isArray(arr)) return { ok: false, items: [] };
+  const items: Ranked[] = [];
+  for (const item of arr.slice(0, 12)) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const rawDomain = clip(o.domain ?? o.url ?? o.website, 300);
+    const domain = registrableDomain(hostOf(rawDomain) || rawDomain);
+    if (!domain || !domain.includes('.')) continue;
+    const n = Number(o.fit ?? o.relevance ?? o.score);
+    items.push({ domain, name: clip(o.name, 100), why: clip(o.why ?? o.reason, 240), fit: Number.isFinite(n) ? Math.max(0, Math.min(3, n)) : 2 });
+  }
+  return { ok: true, items };
+}
+/** Back-compat helper: competitor names/domains (used by the model-only fallback). */
 export function parseModelCompetitors(text: string): { domain: string; name: string; why: string }[] {
   let raw = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
@@ -153,14 +191,15 @@ async function mapLimit<T, R>(xs: T[], limit: number, fn: (x: T) => Promise<R>):
 const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> => Promise.race([p, new Promise<null>(r => setTimeout(() => r(null), ms))]);
 
 function rankPrompt(input: Input, verified: Verified[]) {
-  const list = verified.slice(0, 16).map((v, i) => `${i + 1}. ${v.domain} — ${clip(v.home.title, 90)}${v.home.description ? ` — ${clip(v.home.description, 120)}` : ''}`).join('\n');
-  const system = `You are a competitive analyst. From the VERIFIED candidate list, pick the 4-8 that most directly compete with the product and say why in one concrete line each. Rules: use only domains from the list - never invent or add a company; "why" names the shared buyer and shared job, max 140 chars; drop companies that are only loosely similar. Return strict JSON only: {"competitors":[{"domain":string,"name":string,"why":string}]}. Be specific and plain; no hype.`;
-  const user = `Product: ${clip(input.name, 100)}${input.category ? ` (${clip(input.category, 100)})` : ''}${input.domain ? ` — site: ${clip(input.domain, 200)}` : ''}\n${input.brief ? `What it does: ${clip(input.brief, 700)}\n` : ''}\nVERIFIED CANDIDATES:\n${list}\n\nReturn 4-8 ranked direct competitors, all domains from the list above.`;
+  const list = verified.slice(0, 16).map((v, i) => `${i + 1}. ${v.domain} — ${clip(v.home.title, 90)}${v.home.description ? ` — ${clip(v.home.description, 120)}` : ''}${v.home.h1 ? ` — h1: ${clip(v.home.h1, 80)}` : ''}`).join('\n');
+  const system = `You are a strict competitive analyst. The VERIFIED list contains real websites, but many are NOT competitors: market-research/report firms, news, directories, review sites, broad horizontal AI tools and code assistants can appear next to the product in search results. For every candidate judge product/category fit: 3 = same buyer AND same job (direct substitute); 2 = plausible direct competitor; 1 = adjacent tool that solves only part of the job; 0 = unrelated category (research reports, news, directories, different buyer). Only return candidates scoring fit >= 2; omit the rest. Prefer fewer correct competitors over weak matches; returning an empty list is correct when nothing fits. Rules: use only domains from the list - never invent a company; "why" max 140 chars naming the shared buyer and shared job; no hype. Return strict JSON only: {"competitors":[{"domain":string,"name":string,"why":string,"fit":2|3}]} with 0-6 items, best first.`;
+  const user = `Product: ${clip(input.name, 100)}${input.category ? ` (${clip(input.category, 100)})` : ''}${input.domain ? ` — site: ${clip(input.domain, 200)}` : ''}\n${input.brief ? `What it does: ${clip(input.brief, 700)}\n` : ''}\nVERIFIED CANDIDATES:\n${list}\n\nReturn only the candidates that are direct competitors (fit >= 2), best first; empty list if none.`;
   return { system, user };
 }
 const heuristicWhy = (v: Verified) => clip(v.home.description || v.home.title || `${v.domain} appears alongside ${v.name} in live search results.`, 200);
 
-function merge(ranked: { domain: string; name: string; why: string }[], verified: Verified[], min = 4, max = 8): Competitor[] {
+/** Only model-confirmed candidates enter the result — no filling with unranked search noise. */
+function toCompetitors(ranked: Ranked[], verified: Verified[], max = 8): Competitor[] {
   const byDomain = new Map(verified.map(v => [v.domain, v]));
   const used = new Set<string>(); const out: Competitor[] = [];
   for (const r of ranked) {
@@ -169,13 +208,6 @@ function merge(ranked: { domain: string; name: string; why: string }[], verified
     used.add(v.domain);
     out.push({ name: clip(r.name, 80) || v.name, domain: v.domain, why: clip(r.why, 220) || heuristicWhy(v), verified: true });
     if (out.length >= max) break;
-  }
-  const target = Math.min(max, Math.max(Math.min(min, verified.length), out.length));
-  for (const v of verified) {
-    if (out.length >= target) break;
-    if (used.has(v.domain)) continue;
-    used.add(v.domain);
-    out.push({ name: v.name, domain: v.domain, why: heuristicWhy(v), verified: true });
   }
   return out;
 }
@@ -204,7 +236,7 @@ export async function discoverCompetitors(input: Input, deps: Deps): Promise<Res
   const name = clip(input.name, 100);
   if (!name) throw new Error('Need the product name (write the strategy brief first).');
   const category = clip(input.category, 100), self = clip(input.domain, 200);
-  const queries = searchQueries(name, category);
+  const queries = searchQueries(name, category, input.brief ?? '');
   const hitLists = await Promise.all(queries.map(q => deps.search(q, 10).catch(() => [])));
   const hits = hitLists.flat();
   const candidates = harvestCandidates(hits, self, 20);
@@ -216,16 +248,28 @@ export async function discoverCompetitors(input: Input, deps: Deps): Promise<Res
   const checked = candidates.length;
 
   if (verified.length) {
-    let ranked: { domain: string; name: string; why: string }[] = []; let modelUsed = false;
+    let ranked: Ranked[] = []; let check: { ok: boolean } = { ok: false }; let modelUsed = false;
     try {
       const { system, user } = rankPrompt({ ...input, name, category, domain: self }, verified);
-      const text = await deps.model({ system, user, maxTokens: 900, temperature: 0.2 });
-      ranked = parseModelCompetitors(text); modelUsed = true;
-    } catch { /* ranking is best-effort: verified companies are still returned honestly */ }
-    const competitors = merge(ranked, verified);
+      const text = await deps.model({ system, user, maxTokens: 1100, temperature: 0.2 });
+      const parsed = parseRankedCompetitors(text); ranked = parsed.items; check = { ok: parsed.ok }; modelUsed = true;
+    } catch { /* relevance needs the ranker: fall through and return addresses honestly unconfirmed */ }
+    if (!modelUsed || !check.ok) {
+      // We can prove the domains exist but cannot confirm relevance: never show green badges here.
+      const competitors = verified.slice(0, 8).map(v => ({ name: v.name, domain: v.domain, why: heuristicWhy(v), verified: false }));
+      return {
+        competitors, source: 'live search', verified: false, checked, candidates: verified.length, modelUsed, engine: deps.engine,
+        note: `Found real domains but could not run the AI relevance check; these are unconfirmed addresses, not confirmed competitors of ${name}.`,
+      };
+    }
+    const competitors = toCompetitors(ranked.filter(r => r.fit >= 2), verified);
+    const confirmed = competitors.length >= 2;
+    const rows = competitors.map(c => ({ ...c, verified: confirmed }));
     return {
-      competitors, source: 'live search', verified: true, checked, candidates: verified.length, modelUsed, engine: deps.engine,
-      ...(ranked.length ? {} : { note: 'Search verified these companies live; AI ranking was unavailable, so they are ordered by search prominence.' }),
+      competitors: rows, source: 'live search', verified: confirmed, checked, candidates: verified.length, modelUsed: true, engine: deps.engine,
+      ...(confirmed
+        ? (rows.length < 4 ? { note: `Only ${rows.length} direct competitors could be confirmed live; search did not surface more.` } : {})
+        : { note: `Found real domains but could not confirm they compete directly with ${name}.` }),
     };
   }
 

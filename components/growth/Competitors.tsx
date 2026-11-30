@@ -33,7 +33,7 @@ export default function Competitors() {
   useEffect(() => { const d = brand?.docs; setName(d?.product.name ?? ''); setCategory(d?.product.category ?? ''); setSite(bare(brand?.url ?? '')); }, [brandId, brand?.url, brand?.docs]);
   async function find() { if (!name.trim()) { setFindError(new Error('Add the product name first — or write the strategy brief so it fills in automatically.')); return; }
     setFinding(true); setFindError(null); setFound(null);
-    try { const r = await api<Found>('/api/cmo/competitors', { name: name.trim(), category: category.trim(), domain: site.trim() || bare(brand?.url ?? ''), brief: brand ? briefFor(brand) : '' }); setFound(r); toast(r.verified ? `${r.competitors.length} verified competitors found` : `${r.competitors.length} AI-suggested competitors (not verified)`); }
+    try { const r = await api<Found>('/api/cmo/competitors', { name: name.trim(), category: category.trim(), domain: site.trim() || bare(brand?.url ?? ''), brief: brand ? briefFor(brand) : '' }); setFound(r); toast(r.verified ? `${r.competitors.length} verified competitors found` : r.source === 'live search' ? `${r.competitors.length} real domains found, relevance not confirmed` : `${r.competitors.length} AI-suggested competitors (not verified)`); }
     catch (e) { setFindError(e); } finally { setFinding(false); } }
   const savedDomains = new Set((brand?.competitorsFound ?? []).map(c => c.domain));
   async function keepItems(items: { name: string; domain: string; why: string; verified: boolean }[]) {
@@ -62,11 +62,11 @@ export default function Competitors() {
       </div>
       <div className="row">
         <button className="btn primary" disabled={finding || !name.trim()} onClick={find}>{finding ? <><span className="spin" />Searching &amp; verifying…</> : found ? 'Find again' : 'Find competitors'}</button>
-        {found && <span className="small muted">{found.verified ? `Live search · ${found.checked ?? 0} candidate sites checked · ${found.competitors.length} verified` : `AI suggestions · ${found.competitors.length} unverified`}{found.engine ? ` · ${found.engine}` : ''}</span>}
+        {found && <span className="small muted">{found.verified ? `Live search · ${found.checked ?? 0} candidate sites checked · ${found.competitors.length} verified` : found.source === 'live search' ? `Live search · ${found.checked ?? 0} candidate sites checked · ${found.competitors.length} unconfirmed` : `AI suggestions · ${found.competitors.length} unverified`}{found.engine ? ` · ${found.engine}` : ''}</span>}
       </div>
       <ErrorNote error={findError} onClose={() => setFindError(null)} />
       {found && <div className="row between" style={{ marginTop: 14 }}>
-        <span className={`chip ${found.verified ? 'good' : 'bad'}`}>{found.verified ? 'Live search, verified' : 'Model only, unverified'}</span>
+        <span className={`chip ${found.verified ? 'good' : found.source === 'live search' ? '' : 'bad'}`}>{found.verified ? 'Live search, verified' : found.source === 'live search' ? 'Live search, relevance not confirmed' : 'Model only, unverified'}</span>
         {!!found.competitors.length && <div className="row">{!!brand && <button className="btn sm" disabled={saving} onClick={() => keepItems(found.competitors)}>{saving ? 'Saving…' : `Save all ${found.competitors.length} to brand`}</button>}</div>}
       </div>}
       {found?.note && <p className="small muted">{found.note}</p>}
@@ -78,7 +78,7 @@ export default function Competitors() {
         <Acts items={[['Write comparison article', () => act({ kind: 'article', topic: `${c.name} alternatives`, angle: `Honest comparison with ${c.domain}, including when they are the better choice`, from: `Competitor ${c.domain}` })]]} />
       </article>)}</div>}
       {found && !found.competitors.length && <div className="blank">
-        <h3>No verifiable competitors found</h3>
+        <h3>{found.source === 'live search' ? 'No confirmed competitors found' : 'No verifiable competitors found'}</h3>
         <p>{found.note || 'Search only returned directories, articles or social posts. Add a more specific category, or enter competitor URLs below.'}</p>
         <button className="btn primary" disabled={finding} onClick={find}>{finding ? 'Trying again…' : 'Retry'}</button>
       </div>}

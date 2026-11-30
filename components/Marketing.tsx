@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
-import { useWs, ErrorNote, FromNote, Acts } from './ws';
+import { useWs, FromNote, Acts } from './ws';
+import AiErrorNote from './growth/AiErrorNote';
 import { api, download } from '@/lib/client/api';
 import { campaignRenderable, listingRenderable, newestByUpdatedAt, schedulePlannedPosts } from '@/lib/marketing-calendar';
 import type { Doc } from '@/lib/client/store';
@@ -156,11 +157,10 @@ export default function Marketing() {
           <button className="btn primary wide" disabled={!!busy} onClick={() => gen('social')}>{busy === 'social' ? <><span className="spin" />Planning posts…</> : 'Plan social posts'}</button>
           <div className="two"><button className="btn wide" disabled={!!busy} onClick={() => { setTab('campaign'); gen('campaign'); }}>{busy === 'campaign' ? 'Writing…' : 'Write campaign'}</button><button className="btn wide" disabled={!!busy} onClick={() => { setTab('listing'); gen('listing'); }}>{busy === 'listing' ? 'Writing…' : 'Write listing'}</button></div>
         </div>
-        <ErrorNote error={error} onClose={() => setError(null)} />
+        <AiErrorNote error={error} onClose={() => setError(null)} onRetry={lastKind ? () => gen(lastKind) : undefined} busy={!!busy} retryLabel="Try again" />
         {keptPrev && <p className="small muted">Your previous {lastKind === 'social' ? 'calendar' : lastKind === 'campaign' ? 'campaign' : 'listing'} is still shown below — nothing was lost.</p>}
         {brief.product.trim().length < 8 && <div className="note err" role="alert"><div><strong>Write the strategy brief first</strong><p>The product brief is empty, so a generator cannot run yet. Open Strategy, write the brief, then come back.</p><button className="btn sm" onClick={() => setTab('strategy')}>Open strategy</button></div></div>}
         {!!notes.length && <p className="small muted">What changed in this answer: {notes.join(' · ')}</p>}
-        {!!error && lastKind && <button className="btn sm" disabled={!!busy} onClick={() => gen(lastKind)}>Try again</button>}
         {brandDoc?.docs ? <p className="small ok-text">Using your strategy brief for {brandDoc.docs.product.name}.</p> : <p className="small muted">Tip: write a strategy brief first; generators will use its positioning and voice. <button className="btn ghost sm" onClick={() => setTab('strategy')}>Open strategy</button></p>}
         <p className="small muted">Nothing posts on its own unless you <b>approve</b> it. Approved posts are published at their time by the background scheduler ({status.scheduler.ok ? <span className="ok-text">configured</span> : <>needs {status.scheduler.missing.map(k => <code key={k}>{k} </code>)}</>}), or click Publish now.</p>
         {pub && <div className="chips">{CHANNELS.map(c => <span key={c} className={`chip ${pub.social[SLUG[c]]?.ok ? 'good' : ''}`} title={pub.social[SLUG[c]]?.missing.join(', ')}>{c} {pub.social[SLUG[c]]?.ok ? '✓' : '· not set up'}</span>)}</div>}

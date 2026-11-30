@@ -9,9 +9,11 @@ import { discoverCompetitors, serverDeps } from '@/lib/competitors';
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 /**
- * Auto-find competitors. Candidates come from live search, are resolved to real company domains and verified by
- * fetching their homepage; the model only ranks that verified shortlist. If nothing verifies, model-only names are
- * returned with verified:false, never presented as confirmed.
+ * Auto-find competitors. Candidates come from niche-targeted live search, are resolved to real company domains and
+ * verified by fetching their homepage. A second model pass scores category/product fit, so "verified" means "domain
+ * exists AND the ranker confirmed it competes directly". If fewer than 2 relevant candidates survive we return
+ * verified:false with an honest note (never green badges over wrong-category sites); if nothing verifies at all,
+ * model-only names are returned unverified.
  */
 export async function POST(req: Request) {
   const actor = await requireActor(); if (actor instanceof NextResponse) return actor;
@@ -24,8 +26,10 @@ export async function POST(req: Request) {
   try {
     const result = await discoverCompetitors({ name, category, domain, brief: briefText(b?.brief) }, await serverDeps());
     if (!result.competitors.length) {
-      if (result.modelUsed) await refund(actor, 'competitors');
-      return fail(422, 'No verifiable competitors found. Search returned only directories or articles — try a more specific category, or add a competitor manually.');
+      // Nothing to show, so the request is free. Real domains existed but none were relevant -> honest 200 + note.
+      await refund(actor, 'competitors');
+      if (!result.candidates) return fail(422, 'No verifiable competitors found. Search returned only directories or articles — try a more specific category, or add a competitor manually.');
+      return NextResponse.json(result);
     }
     if (!result.modelUsed) await refund(actor, 'competitors');
     return NextResponse.json(result);
