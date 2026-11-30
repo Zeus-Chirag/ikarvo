@@ -47,7 +47,7 @@ async function build(actor: Actor, origin: string) {
   f.meta = { ...f.meta, ok: mMiss.length === 0, missing: mMiss };
   f.vercel = { ...f.vercel, ok: vMiss.length === 0, missing: vMiss };
   const gh = await githubToken().catch(() => null);
-  const vc = f.vercel.ok ? await vercelSession().catch(() => null) : null;
+  const vc = await vercelSession().catch(() => null);
 
   // OAuth connections are verified on load because they can silently expire. Env-token
   // integrations are only proven on an explicit Test so a page visit never spends credits.
@@ -106,7 +106,7 @@ async function build(actor: Actor, origin: string) {
 
   const base = sanitize({
     preview: f.preview, features: f, warn,
-    connections: { github: { configured: f.github.ok || !!gh, connected: !!gh, login: gh?.login ?? null }, vercel: { configured: f.vercel.ok, connected: !!vc, source: vc?.source ?? null }, google: { configured: f.google.ok, ...google } },
+    connections: { github: { configured: f.github.ok || !!gh, connected: !!gh, login: gh?.login ?? null }, vercel: { configured: f.vercel.ok || !!vc, connected: !!vc, source: vc?.source ?? null }, google: { configured: f.google.ok, ...google } },
     publishers: pub,
     notify: Object.fromEntries(Object.entries(NOTIFY).map(([k, n]) => [k, { label: n.label, missing: notifyMissing(k as NotifyChannel) }])),
     video: Object.fromEntries(Object.keys(VIDEO_TARGETS).map(k => [k, { label: VIDEO_TARGETS[k as VideoTarget].label, missing: videoMissing(k as VideoTarget) }])),

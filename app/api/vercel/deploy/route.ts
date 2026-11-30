@@ -2,20 +2,21 @@ import { dropConn } from '@/lib/conn';
 import { NextResponse } from 'next/server';
 import { requireActor } from '@/lib/auth';
 import { vercelSession, slugify } from '@/lib/integrations';
-import { featureStatus } from '@/lib/env';
 import { fail, readJson, str } from '@/lib/http';
+import { withActorCreds } from '@/lib/byo';
 import { cleanFiles, type AppFile } from '@/lib/appfiles';
 export const runtime = 'nodejs';
 
 export async function GET() {
-  const f = featureStatus().vercel; const s = f.ok ? await vercelSession().catch(() => null) : null;
-  return NextResponse.json({ configured: f.ok, connected: !!s, source: s?.source ?? null });
+  const actor = await requireActor(); if (actor instanceof NextResponse) return actor;
+  const s = await withActorCreds(actor, () => vercelSession().catch(() => null));
+  return NextResponse.json({ configured: !!s, connected: !!s, source: s?.source ?? null });
 }
 
 export async function POST(req: Request) {
   const actor = await requireActor(); if (actor instanceof NextResponse) return actor;
-  const f = featureStatus().vercel; if (!f.ok) return fail(503, 'Deploying to Vercel is coming soon.', ['vercel']);
-  const s = await vercelSession(); if (!s) return fail(401, 'Connect your Vercel account first.');
+  const s = await withActorCreds(actor, () => vercelSession());
+  if (!s) return fail(401, 'Connect Vercel in Integrations, or save a personal access token there.');
   const b = await readJson(req); if (!b) return fail(400, 'Request body must be JSON.');
   let files: AppFile[];
   try { files = b.files ? cleanFiles(b.files) : [{ path: 'index.html', content: str(b.html, 2_000_000) }]; } catch (e) { return fail(400, e instanceof Error ? e.message : String(e)); }
